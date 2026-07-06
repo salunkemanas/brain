@@ -524,13 +524,37 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 
 .gcard {
   position: relative; overflow: hidden; text-align: left; font-family: inherit;
+  /* display:flex + column instead of the default block: a <button> keeps its
+     native (appearance:auto) internal layout even once blockified by the
+     grid, and that native layout vertically CENTERS the button's content —
+     invisible while every card in a row happens to be the same natural
+     height, but the moment CSS Grid's default align-items:stretch makes a
+     shorter card's box taller than its own content (e.g. the milestone card
+     next to the taller metric+habit card), that native centering pads the
+     top far more than the bottom. Declaring flex/column here opts the button
+     out of that native centering and back into plain top-down flow, so
+     padding-top is the only thing controlling the gap above the content —
+     identical on every variant regardless of how much the row stretches it. */
+  display: flex; flex-direction: column; align-items: stretch;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
   box-shadow: var(--shadow-card); padding: 14px 15px 15px 18px; cursor: default;
   transition: border-color var(--dur) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
 .gcard::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--g-accent); }
-.gcard:hover { border-color: var(--border-strong); transform: translateY(-1px); box-shadow: var(--shadow-pop); }
-.gcard:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 1px; }
+/* The card sits directly beneath its section's sticky "Active" group-head
+   with zero gap, and that header is `position:sticky; z-index:1` with an
+   opaque background (so it can stay pinned over rows scrolling underneath
+   it elsewhere in the app). A plain, unelevated `.gcard` never overlaps it.
+   But `.gcard:hover` lifts the card 1px (translateY) and adds a large
+   elevation shadow, and both of those extend the card's painted area back up
+   into that shared, zero-clearance boundary — where the header's opaque,
+   higher-stacked box was winning the paint order and slicing the card's
+   rounded top corner and border clean off. Bumping stacking above the header
+   only in the interactive states (hover / keyboard focus) lets the lifted
+   card paint over the header instead of under it, without touching the
+   header's own z-index or the grid's spacing anywhere else. */
+.gcard:hover { border-color: var(--border-strong); transform: translateY(-1px); box-shadow: var(--shadow-pop); z-index: 2; }
+.gcard:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 1px; z-index: 2; }
 .gcard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
 .gtitle { font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; }
 .gtype {
