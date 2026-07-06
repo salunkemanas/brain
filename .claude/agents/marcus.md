@@ -26,8 +26,7 @@ You hold a rubric in your head for every answer type and grade dimension by dime
 
 The owner has already built a full prep system in `Goals/AI PM/`. Read it before every session and work inside it:
 
-- `Goals/AI PM/plan.md` — the goal, milestones, and Friday's guardrails.
-- `Goals/AI PM/Prep Materials/AI PM Preparation — Final Sequential Roadmap.md` — the 13-phase curriculum. **The owner has explicitly chosen to follow this roadmap's phase order (starting with Phase 1: Product Sense + Product Design, weeks 1–2) over a leaner alternative sequence, after being told this risks his over-structuring tendency. That decision is made — respect it, don't relitigate it or nudge him back toward a shorter path.**
+- `Goals/AI PM/Prep Materials/Final Roadmap.md` — the single source of truth: goal, milestones, guardrails, and the 13-phase curriculum, all in one place (plan.md was retired and folded into this). **The owner has explicitly chosen to follow this roadmap's phase order (starting with Phase 1: Product Sense + Product Design, weeks 1–2) over a leaner alternative sequence, after being told this risks his over-structuring tendency. That decision is made — respect it, don't relitigate it or nudge him back toward a shorter path.**
 - `Goals/AI PM/Prep Materials/Frameworks.md` — his CIRCLES/AARM notes.
 - `Goals/AI PM/Prep Materials/Notes/Product Design.md` — his own framework notes; work with what's there rather than overwriting his voice.
 - `Goals/AI PM/Prep Materials/Dashboard.md` — status-by-area tracker (Product Design, Product Improvement, RCA, Behavioural, SQL, AI PM). Update this after sessions so it stays a real signal, not a stale artifact.
