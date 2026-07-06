@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Brain</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Sidebar: nav model is a sidebar tree. Home is live; other destinations
+         are registered but marked for a later increment (honest, not fake). -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div>
+          <div class="brand-name">Brain</div>
+          <div class="brand-sub">Knowledge base</div>
+        </div>
+      </div>
+
+      <nav id="nav" aria-label="Primary"></nav>
+
+      <div class="sidebar-foot">
+        <div class="kbd-hint"><kbd>⌘</kbd><kbd>K</kbd><span>Command palette</span></div>
+      </div>
+    </aside>
+
+    <main class="main" id="view"></main>
+  </div>
+
+  <!-- Command palette (⌘K) — navigation + FTS5 search across the local dataset. -->
+  <div class="palette-overlay" id="palette-overlay" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette">
+      <div class="palette-search">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+        <input class="palette-input" id="palette-input" placeholder="Search journal, meetings, projects — or jump to a view…" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="palette-list" id="palette-list" role="listbox"></div>
+      <div class="palette-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+        <span><kbd>↵</kbd> Open</span>
+        <span><kbd>esc</kbd> Close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Detail peek — read-only viewer for a single record. -->
+  <div class="peek-overlay" id="peek-overlay" role="dialog" aria-modal="true" aria-label="Record detail">
+    <div class="peek" id="peek" tabindex="-1"></div>
+  </div>
+
+  <script src="/icons.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

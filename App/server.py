@@ -1,0 +1,785 @@
+#!/usr/bin/env python3
+"""
+Brain — a local browser + light editor for the owner's knowledge base (Data/brain.db).
+
+Stack: Python stdlib only (http.server + sqlite3). No dependencies, no build step.
+Reads open the DB READ-ONLY via a `file:...?mode=ro` URI, per-request, so the UI
+always reflects the latest on-disk state even while another process (Edith) writes.
+Writes (currently: task create/update/delete from the UI) go through a small,
+explicit set of endpoints below — never ad-hoc SQL from the frontend — each one
+validated, and each one appended to `activity_log` as `actor='owner'` so the app's
+own edits show up in the same timeline as Edith's.
+
+Run:  python3 server.py   ->   http://127.0.0.1:8765
+
+Architecture / extension points:
+  - ROUTES maps a GET path to a handler that returns a JSON-able dict.
+    Adding a new view (Journal, Projects, Meetings/CRM) is: add a query function
+    + register it in ROUTES, then build the view in web/.
+  - WRITE_ROUTES maps (METHOD, path) to a handler that takes (conn, params, body)
+    against a real read-write connection and returns a JSON-able dict, or raises
+    ApiError(code, message) for a clean 4xx instead of a raw 500.
+  - The frontend (web/) is a static SPA shell; new nav destinations plug into
+    the same router + design tokens without touching this file's core.
+"""
+
+import json
+import os
+import re
+import sqlite3
+from datetime import date, datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+HOST = "127.0.0.1"
+PORT = 8765
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(BASE_DIR, "web")
+ROOT_DIR = os.path.abspath(os.path.join(BASE_DIR, ".."))  # workspace root; goal folders live under it
+DB_PATH = os.path.abspath(os.path.join(BASE_DIR, "..", "Data", "brain.db"))
+
+# Ordering weights so the most urgent/active items surface first.
+STATUS_ORDER = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END"
+PRIORITY_ORDER = "CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END"
+
+
+def connect():
+    """Fresh read-only connection per GET. We don't own this DB — Edith writes it too."""
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def write_connect():
+    """Fresh read-WRITE connection per mutating request. Foreign keys are pragma'd
+    on every connection per Data/schema.md (SQLite doesn't persist the pragma).
+    journal_mode=WAL is a one-time, durable, on-disk setting (it *does* persist),
+    but is asserted here too — it's what lets the many concurrent read-only GET
+    connections (dashboard polling, focus-refresh) coexist with this writer
+    without the classic mode=ro + rollback-journal 'disk I/O error'."""
+    conn = sqlite3.connect(DB_PATH, timeout=5)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    return conn
+
+
+def rows(conn, sql, params=()):
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def scalar(conn, sql, params=()):
+    return conn.execute(sql, params).fetchone()[0]
+
+
+class ApiError(Exception):
+    """A validation/not-found error meant to reach the client as a clean 4xx,
+    not a raw 500 — the write endpoints raise this instead of trusting SQLite's
+    own error text (which is fine for us, but not for a UI toast)."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def log_activity(conn, *, actor, action, object_type, object_id=None,
+                  object_label=None, source=None, changes=None, summary=None):
+    """Append one row to the activity_log. Writers only ever INSERT here —
+    never edited or deleted after the fact (Data/schema.md)."""
+    conn.execute("""
+        INSERT INTO activity_log (occurred_at, actor, action, object_type, object_id,
+                                   object_label, source, summary, changes)
+        VALUES (?,?,?,?,?,?,?,?,?)""",
+        (datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), actor, action, object_type,
+         object_id, object_label, source, summary, json.dumps(changes) if changes else None))
+
+
+# ---------------------------------------------------------------------------
+# Query layer — one function per data need. Views compose these.
+# ---------------------------------------------------------------------------
+
+def q_counts(conn):
+    return {
+        "tasks_open": scalar(conn, "SELECT COUNT(*) FROM tasks WHERE status IN ('pending','in_progress','blocked')"),
+        "tasks_in_progress": scalar(conn, "SELECT COUNT(*) FROM tasks WHERE status='in_progress'"),
+        "tasks_blocked": scalar(conn, "SELECT COUNT(*) FROM tasks WHERE status='blocked'"),
+        "tasks_done": scalar(conn, "SELECT COUNT(*) FROM tasks WHERE status='done'"),
+        "projects_active": scalar(conn, "SELECT COUNT(*) FROM projects WHERE status='active'"),
+        "goals_active": scalar(conn, "SELECT COUNT(*) FROM goals WHERE status='active'"),
+        "journal_total": scalar(conn, "SELECT COUNT(*) FROM journal_entries"),
+        "contacts_total": scalar(conn, "SELECT COUNT(*) FROM contacts"),
+        "meetings_total": scalar(conn, "SELECT COUNT(*) FROM meetings"),
+    }
+
+
+TASK_COLS = """t.id, t.title, t.description, t.assignee, t.status, t.priority,
+               t.source, t.notes, t.output_path, t.project_id, t.goal_id,
+               t.created_at, t.updated_at, t.completed_at, p.name AS project_name"""
+
+
+def q_open_tasks(conn):
+    return rows(conn, f"""
+        SELECT {TASK_COLS}
+        FROM tasks t
+        LEFT JOIN projects p ON p.id = t.project_id
+        WHERE t.status IN ('pending','in_progress','blocked')
+        ORDER BY {PRIORITY_ORDER}, {STATUS_ORDER}, datetime(t.created_at)
+    """)
+
+
+def q_all_tasks(conn):
+    # Full set; the client groups/filters instantly over local reads.
+    return rows(conn, f"""
+        SELECT {TASK_COLS}
+        FROM tasks t
+        LEFT JOIN projects p ON p.id = t.project_id
+        ORDER BY {STATUS_ORDER}, {PRIORITY_ORDER}, datetime(t.created_at) DESC
+    """)
+
+
+def q_task_options(conn):
+    """Lightweight lookup lists for the task create/edit form's project + goal
+    pickers — deliberately thin (id/name only), not the full /api/goals payload."""
+    return {
+        "projects": rows(conn, "SELECT id, name FROM projects ORDER BY name"),
+        "goals": rows(conn, "SELECT id, title FROM goals ORDER BY title"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Write layer — task create / update / delete from the UI. Single-user, single
+# writer: no CRDT, no queue, just a validated SQL statement + an activity_log
+# row per change. Real writes only ever happen through the functions below.
+# ---------------------------------------------------------------------------
+TASK_STATUSES = {"pending", "in_progress", "blocked", "done", "cancelled"}
+TASK_PRIORITIES = {"low", "normal", "high"}
+CLOSED_STATUSES = {"done", "cancelled"}
+
+
+def _task_row(conn, tid):
+    r = conn.execute(f"""SELECT {TASK_COLS} FROM tasks t
+        LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?""", (tid,)).fetchone()
+    return dict(r) if r else None
+
+
+def create_task(conn, body):
+    title = (body.get("title") or "").strip()
+    if not title:
+        raise ApiError(400, "Title is required.")
+    status = body.get("status") or "pending"
+    if status not in TASK_STATUSES:
+        raise ApiError(400, f"Invalid status: {status}")
+    priority = body.get("priority") or "normal"
+    if priority not in TASK_PRIORITIES:
+        raise ApiError(400, f"Invalid priority: {priority}")
+    try:
+        cur = conn.execute("""
+            INSERT INTO tasks (title, description, assignee, status, priority, source, notes,
+                                project_id, goal_id, completed_at)
+            VALUES (?,?,?,?,?,?,?,?,?, CASE WHEN ? IN ('done','cancelled') THEN datetime('now','localtime') ELSE NULL END)
+        """, (title, (body.get("description") or None), (body.get("assignee") or None),
+              status, priority, (body.get("source") or "owner (app)"), (body.get("notes") or None),
+              (body.get("project_id") or None), (body.get("goal_id") or None), status))
+    except sqlite3.IntegrityError as e:
+        raise ApiError(400, f"Couldn’t create task: {e}")
+    tid = cur.lastrowid
+    log_activity(conn, actor="owner", action="task.create", object_type="task",
+                  object_id=tid, object_label=title, source="app:ui")
+    return _task_row(conn, tid)
+
+
+# Fields the UI is allowed to edit. Everything else (id, created_at, timestamps
+# the trigger owns) is off-limits from this endpoint by construction.
+EDITABLE_TASK_FIELDS = ("title", "description", "assignee", "status", "priority",
+                        "notes", "project_id", "goal_id", "output_path")
+
+
+def patch_task(conn, tid, body):
+    existing = _task_row(conn, tid)
+    if existing is None:
+        raise ApiError(404, "Task not found.")
+    if "status" in body and body["status"] not in TASK_STATUSES:
+        raise ApiError(400, f"Invalid status: {body['status']}")
+    if "priority" in body and body["priority"] not in TASK_PRIORITIES:
+        raise ApiError(400, f"Invalid priority: {body['priority']}")
+    if "title" in body and not (body["title"] or "").strip():
+        raise ApiError(400, "Title can’t be empty.")
+
+    sets, params, changes = [], [], {}
+    for f in EDITABLE_TASK_FIELDS:
+        if f not in body:
+            continue
+        new_val = body[f]
+        if isinstance(new_val, str):
+            new_val = new_val.strip() or None
+        old_val = existing.get(f)
+        if new_val != old_val:
+            changes[f] = [old_val, new_val]
+        sets.append(f"{f} = ?")
+        params.append(new_val)
+
+    # Reopening a done/cancelled task clears completed_at; closing one stamps it.
+    if "status" in body:
+        new_status, old_status = body["status"], existing["status"]
+        if new_status in CLOSED_STATUSES and old_status not in CLOSED_STATUSES:
+            sets.append("completed_at = datetime('now','localtime')")
+        elif new_status not in CLOSED_STATUSES and old_status in CLOSED_STATUSES:
+            sets.append("completed_at = NULL")
+
+    if not sets:
+        return existing  # nothing to do — not an error, just a no-op save
+
+    try:
+        conn.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?", (*params, tid))
+    except sqlite3.IntegrityError as e:
+        raise ApiError(400, f"Couldn’t update task: {e}")
+    if changes:
+        log_activity(conn, actor="owner", action="task.update", object_type="task",
+                      object_id=tid, object_label=body.get("title", existing["title"]),
+                      source="app:ui", changes=changes)
+    return _task_row(conn, tid)
+
+
+def delete_task(conn, tid):
+    existing = _task_row(conn, tid)
+    if existing is None:
+        raise ApiError(404, "Task not found.")
+    conn.execute("DELETE FROM tasks WHERE id = ?", (tid,))
+    log_activity(conn, actor="owner", action="task.delete", object_type="task",
+                 object_id=tid, object_label=existing["title"], source="app:ui")
+    return {"deleted": tid}
+
+
+def q_recent_journal(conn, limit=4):
+    return rows(conn, """
+        SELECT id, entry_date, title, content, mood, tags
+        FROM journal_entries
+        ORDER BY date(entry_date) DESC, datetime(created_at) DESC
+        LIMIT ?
+    """, (limit,))
+
+
+def q_upcoming_meetings(conn, limit=5):
+    today = date.today().isoformat()
+    meetings = rows(conn, """
+        SELECT m.id, m.meeting_date, m.title, m.notes, m.action_items, p.name AS project_name
+        FROM meetings m
+        LEFT JOIN projects p ON p.id = m.project_id
+        WHERE date(m.meeting_date) >= date(?)
+        ORDER BY date(m.meeting_date) ASC
+        LIMIT ?
+    """, (today, limit))
+    for m in meetings:
+        m["attendees"] = rows(conn, """
+            SELECT c.id, c.name, c.organization, c.role
+            FROM meeting_attendees ma JOIN contacts c ON c.id = ma.contact_id
+            WHERE ma.meeting_id = ? ORDER BY c.name
+        """, (m["id"],))
+    return meetings
+
+
+# --- FTS5 search -----------------------------------------------------------
+# Sentinel markers wrap matched terms inside snippet(); the client HTML-escapes
+# the text, then swaps these for <mark>…</mark> so highlights can't inject markup.
+MARK_A, MARK_B = "\x02", "\x03"
+
+
+def _fts_query(raw):
+    """Turn free user text into a safe FTS5 MATCH expression (prefix AND).
+    Tokenizing ourselves means arbitrary input can never throw a syntax error."""
+    tokens = re.findall(r"[A-Za-z0-9]+", raw.lower())
+    if not tokens:
+        return None
+    return " ".join(f"{t}*" for t in tokens)
+
+
+def q_search(conn, raw, per_type=6):
+    match = _fts_query(raw or "")
+    if not match:
+        return []
+    results = []
+    specs = [
+        # type,     fts table,             source,           id/date/title columns
+        ("journal", "journal_entries_fts", "journal_entries", "je.entry_date", "je.title", "Journal entry"),
+        ("meeting", "meetings_fts",        "meetings",        "m.meeting_date", "m.title", "Meeting"),
+        ("project", "projects_fts",        "projects",        "NULL",           "p.name",  "Project"),
+    ]
+    aliases = {"journal_entries": "je", "meetings": "m", "projects": "p"}
+    for kind, fts, src, date_col, title_col, fallback in specs:
+        a = aliases[src]
+        sql = f"""
+            SELECT {a}.id AS id, {date_col} AS date, {title_col} AS title,
+                   snippet({fts}, -1, ?, ?, '…', 12) AS snippet,
+                   bm25({fts}) AS score
+            FROM {fts} JOIN {src} {a} ON {a}.id = {fts}.rowid
+            WHERE {fts} MATCH ?
+            ORDER BY rank
+            LIMIT ?
+        """
+        for r in conn.execute(sql, (MARK_A, MARK_B, match, per_type)):
+            d = dict(r)
+            d["type"] = kind
+            d["title"] = d["title"] or fallback
+            results.append(d)
+    # Merge types by bm25 score (lower = better match) for a single ranked list.
+    results.sort(key=lambda r: r["score"])
+    return results
+
+
+# --- Activity feed ---------------------------------------------------------
+# Append-only event log (activity_log). Read-only, reverse-chronological,
+# server-side filtered, keyset-paginated on (occurred_at, id) so the index on
+# occurred_at DESC does the work and paging stays stable while the log grows.
+ACTIVITY_COLS = """id, occurred_at, actor, action, object_type, object_id,
+                   object_label, source, summary, changes, metadata"""
+
+ACTIVITY_PAGE = 60
+
+
+def q_activity(conn, *, object_type=None, actor=None, source=None,
+               date_from=None, date_to=None, cursor=None, limit=ACTIVITY_PAGE):
+    where, params = [], []
+    if object_type:
+        where.append("object_type = ?"); params.append(object_type)
+    if actor:
+        where.append("actor = ?"); params.append(actor)
+    if source:
+        where.append("source = ?"); params.append(source)
+    if date_from:
+        where.append("date(occurred_at) >= date(?)"); params.append(date_from)
+    if date_to:
+        where.append("date(occurred_at) <= date(?)"); params.append(date_to)
+    if cursor:
+        # Keyset: strictly older than the last row seen (occurred_at, then id).
+        ca, ci = cursor
+        where.append("(occurred_at < ? OR (occurred_at = ? AND id < ?))")
+        params += [ca, ca, ci]
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    # Fetch one extra row to tell whether an older page exists.
+    result = rows(conn, f"""
+        SELECT {ACTIVITY_COLS} FROM activity_log
+        {clause}
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT ?
+    """, params + [limit + 1])
+    has_more = len(result) > limit
+    result = result[:limit]
+    next_cursor = None
+    if has_more and result:
+        last = result[-1]
+        next_cursor = f"{last['occurred_at']},{last['id']}"
+    return result, next_cursor
+
+
+def q_activity_facets(conn):
+    """Distinct filter values across the WHOLE log (unfiltered), so the filter
+    controls always offer every real option regardless of the active filter."""
+    col = lambda c, extra="": [r[c] for r in rows(
+        conn, f"SELECT DISTINCT {c} AS {c} FROM activity_log {extra} ORDER BY {c}")]
+    return {
+        "actors": col("actor"),
+        "object_types": col("object_type"),
+        "sources": col("source", "WHERE source IS NOT NULL AND source <> ''"),
+        "total": scalar(conn, "SELECT COUNT(*) FROM activity_log"),
+    }
+
+
+def q_record(conn, kind, rid):
+    """Full single record for the read-only detail peek."""
+    if kind == "task":
+        r = conn.execute(f"""SELECT {TASK_COLS} FROM tasks t
+            LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?""", (rid,)).fetchone()
+        return dict(r) if r else None
+    if kind == "journal":
+        r = conn.execute("SELECT * FROM journal_entries WHERE id = ?", (rid,)).fetchone()
+        return dict(r) if r else None
+    if kind == "project":
+        r = conn.execute("SELECT * FROM projects WHERE id = ?", (rid,)).fetchone()
+        return dict(r) if r else None
+    if kind == "meeting":
+        r = conn.execute("""SELECT m.*, p.name AS project_name FROM meetings m
+            LEFT JOIN projects p ON p.id = m.project_id WHERE m.id = ?""", (rid,)).fetchone()
+        if not r:
+            return None
+        m = dict(r)
+        m["attendees"] = rows(conn, """SELECT c.id, c.name, c.organization, c.role
+            FROM meeting_attendees ma JOIN contacts c ON c.id = ma.contact_id
+            WHERE ma.meeting_id = ? ORDER BY c.name""", (rid,))
+        return m
+    return None
+
+
+# --- Goals -----------------------------------------------------------------
+# Adaptive, typed progress. A goal declares `progress_type`; the API returns the
+# instrument that fits (milestone chain / metric gauges / practice ratings /
+# narrative reflections). Narrative is deliberately number-free — reflections only.
+
+def goal_progress(conn, goal):
+    """The type-matched progress payload the card + detail header render from."""
+    gid = goal["id"]
+    ptype = goal.get("progress_type") or "milestone"
+    prog = {"type": ptype}
+
+    # Linked tasks apply to every type; the milestone widget leans on them most.
+    t = conn.execute("""
+        SELECT COUNT(*) AS total,
+               SUM(CASE WHEN status IN ('pending','in_progress','blocked') THEN 1 ELSE 0 END) AS open,
+               SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done
+        FROM tasks WHERE goal_id=?""", (gid,)).fetchone()
+    prog["tasks"] = {"total": t["total"] or 0, "open": t["open"] or 0, "done": t["done"] or 0}
+
+    # Habit/streak rows ride alongside any progress_type (most naturally metric
+    # goals today, but not exclusive to them) — fetched unconditionally, like tasks.
+    prog["habits"] = rows(conn, """
+        SELECT id, label, frequency_target, frequency_period, streak_count, last_logged_date
+        FROM goal_habits WHERE goal_id=? ORDER BY id""", (gid,))
+
+    if ptype == "milestone":
+        prog["milestones"] = rows(conn, """
+            SELECT id, title, status, sort_order, target_date, done_at
+            FROM goal_milestones WHERE goal_id=? ORDER BY sort_order, id""", (gid,))
+    elif ptype == "metric":
+        prog["metrics"] = rows(conn, """
+            SELECT id, label, unit, start_value, target_value, current_value, direction
+            FROM goal_metrics WHERE goal_id=? ORDER BY id""", (gid,))
+    elif ptype == "practice":
+        # Quantitative: self-rating trend (only check-ins that carry a rating).
+        prog["checkins"] = rows(conn, """
+            SELECT checkin_date, rating, note FROM goal_checkins
+            WHERE goal_id=? AND rating IS NOT NULL
+            ORDER BY date(checkin_date), id""", (gid,))
+    elif ptype == "narrative":
+        # Purely qualitative — dated reflections only. No rating, no mood, no counts surfaced.
+        prog["reflections"] = rows(conn, """
+            SELECT checkin_date, note FROM goal_checkins
+            WHERE goal_id=? AND note IS NOT NULL AND trim(note)<>''
+            ORDER BY date(checkin_date) DESC, id DESC""", (gid,))
+    return prog
+
+
+def list_goal_docs(folder_path):
+    """Markdown files inside a goal's on-disk folder, resolved strictly under ROOT_DIR."""
+    if not folder_path:
+        return []
+    folder = os.path.realpath(os.path.join(ROOT_DIR, folder_path))
+    if folder != ROOT_DIR and not folder.startswith(ROOT_DIR + os.sep):
+        return []
+    if not os.path.isdir(folder):
+        return []
+    out = []
+    for name in sorted(os.listdir(folder)):
+        if not name.lower().endswith(".md"):
+            continue
+        full = os.path.join(folder, name)
+        if not os.path.isfile(full):
+            continue
+        # A human title: first ATX heading, else the filename stem.
+        title = os.path.splitext(name)[0].replace("_", " ").replace("-", " ")
+        try:
+            with open(full, encoding="utf-8") as f:
+                for line in f:
+                    s = line.strip()
+                    if s.startswith("#"):
+                        title = s.lstrip("#").strip() or title
+                        break
+                    if s:
+                        break
+        except OSError:
+            pass
+        out.append({"file": name, "title": title})
+    # README first — it's the goal's front page.
+    out.sort(key=lambda d: (0 if d["file"].lower().startswith("readme") else 1, d["file"].lower()))
+    return out
+
+
+def q_goals(conn):
+    goals = rows(conn, """
+        SELECT g.id, g.title, g.description, g.status, g.target_date,
+               g.project_id, g.notes, g.progress_type, g.folder_path,
+               p.name AS project_name
+        FROM goals g LEFT JOIN projects p ON p.id = g.project_id
+        ORDER BY CASE g.status WHEN 'active' THEN 0 WHEN 'achieved' THEN 1 ELSE 2 END,
+                 datetime(g.created_at)""")
+    for g in goals:
+        g["progress"] = goal_progress(conn, g)
+    return goals
+
+
+def goal_detail(conn, gid):
+    r = conn.execute("""
+        SELECT g.*, p.name AS project_name, p.status AS project_status,
+               p.description AS project_description
+        FROM goals g LEFT JOIN projects p ON p.id = g.project_id
+        WHERE g.id=?""", (gid,)).fetchone()
+    if not r:
+        return None
+    g = dict(r)
+    g["progress"] = goal_progress(conn, g)
+    g["tasks"] = rows(conn, f"""
+        SELECT {TASK_COLS} FROM tasks t
+        LEFT JOIN projects p ON p.id = t.project_id
+        WHERE t.goal_id=?
+        ORDER BY {STATUS_ORDER}, {PRIORITY_ORDER}, datetime(t.created_at)""", (gid,))
+    g["docs"] = list_goal_docs(g.get("folder_path"))
+    return g
+
+
+def read_goal_doc(conn, gid, file):
+    """Return the raw markdown of one file inside the goal's folder.
+    Path-traversal guard: reject absolute paths and any '..'; the resolved real
+    path must sit inside the goal's own folder and be a .md file."""
+    row = conn.execute("SELECT folder_path FROM goals WHERE id=?", (gid,)).fetchone()
+    if not row or not row[0]:
+        return {"error": "not found"}
+    if not file or file.startswith("/") or file.startswith("\\") or ".." in file.replace("\\", "/").split("/"):
+        return {"error": "forbidden"}
+    folder = os.path.realpath(os.path.join(ROOT_DIR, row[0]))
+    if folder != ROOT_DIR and not folder.startswith(ROOT_DIR + os.sep):
+        return {"error": "forbidden"}
+    full = os.path.realpath(os.path.join(folder, file))
+    inside = full == folder or full.startswith(folder + os.sep)
+    if not inside or not full.lower().endswith(".md") or not os.path.isfile(full):
+        return {"error": "forbidden"}
+    try:
+        with open(full, encoding="utf-8") as f:
+            return {"file": file, "markdown": f.read()}
+    except OSError as e:
+        return {"error": str(e)}
+
+
+# --- View endpoints (each takes (conn, params)) ----------------------------
+
+def dashboard(conn, params):
+    return {
+        "today": date.today().isoformat(),
+        "counts": q_counts(conn),
+        "open_tasks": q_open_tasks(conn),
+        "recent_journal": q_recent_journal(conn),
+        "upcoming_meetings": q_upcoming_meetings(conn),
+    }
+
+
+def tasks_view(conn, params):
+    return {"tasks": q_all_tasks(conn)}
+
+
+def task_options_view(conn, params):
+    return q_task_options(conn)
+
+
+def search_view(conn, params):
+    q = (params.get("q") or [""])[0]
+    return {"query": q, "results": q_search(conn, q)}
+
+
+def activity_view(conn, params):
+    g = lambda k: (params.get(k) or [None])[0] or None
+    cursor = None
+    raw = g("cursor")
+    if raw and "," in raw:
+        ca, ci = raw.rsplit(",", 1)
+        try:
+            cursor = (ca, int(ci))
+        except ValueError:
+            cursor = None
+    items, next_cursor = q_activity(
+        conn, object_type=g("object_type"), actor=g("actor"), source=g("source"),
+        date_from=g("from"), date_to=g("to"), cursor=cursor)
+    out = {"items": items, "next_cursor": next_cursor}
+    # Facets ride along only on the first page (no cursor) — they don't change.
+    if not raw:
+        out["facets"] = q_activity_facets(conn)
+    return out
+
+
+def goals_view(conn, params):
+    return {"goals": q_goals(conn)}
+
+
+def goal_view(conn, params):
+    try:
+        gid = int((params.get("id") or ["0"])[0])
+    except ValueError:
+        gid = 0
+    g = goal_detail(conn, gid)
+    if g is None:
+        return {"error": "not found"}
+    return {"goal": g}
+
+
+def goal_doc_view(conn, params):
+    try:
+        gid = int((params.get("id") or ["0"])[0])
+    except ValueError:
+        gid = 0
+    file = (params.get("file") or [""])[0]
+    return read_goal_doc(conn, gid, file)
+
+
+def record_view(conn, params):
+    kind = (params.get("type") or [""])[0]
+    try:
+        rid = int((params.get("id") or ["0"])[0])
+    except ValueError:
+        rid = 0
+    rec = q_record(conn, kind, rid)
+    if rec is None:
+        return {"error": "not found"}
+    return {"type": kind, "record": rec}
+
+
+# ROUTES: path -> view(conn, params). Future views register here.
+ROUTES = {
+    "/api/dashboard":     dashboard,
+    "/api/tasks":         tasks_view,
+    "/api/task_options":  task_options_view,  # project/goal id+name lists for the task form
+    "/api/goals":         goals_view,    # adaptive typed progress per goal
+    "/api/goal":          goal_view,     # one goal + milestones/checkins/tasks/project/docs
+    "/api/goal/doc":      goal_doc_view, # markdown from the goal's folder (traversal-guarded)
+    "/api/search":        search_view,   # FTS5: bm25() ranking + snippet() highlights
+    "/api/activity":      activity_view, # append-only event log, keyset-paginated
+    "/api/record":        record_view,
+}
+
+# WRITE_ROUTES: (METHOD, path) -> handler(conn, params, body) against a real
+# read-write connection. Handlers raise ApiError for clean 4xx responses.
+WRITE_ROUTES = {
+    ("POST",   "/api/tasks"): lambda conn, params, body: create_task(conn, body),
+    ("PATCH",  "/api/tasks"): lambda conn, params, body: patch_task(conn, _id_param(params), body),
+    ("DELETE", "/api/tasks"): lambda conn, params, body: delete_task(conn, _id_param(params)),
+}
+
+
+def _id_param(params):
+    raw = (params.get("id") or [None])[0]
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise ApiError(400, "Missing or invalid ?id=")
+
+
+# ---------------------------------------------------------------------------
+# HTTP layer
+# ---------------------------------------------------------------------------
+
+MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
+        ".json": "application/json; charset=utf-8", ".png": "image/png",
+        ".ico": "image/x-icon"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass  # quiet
+
+    def _send(self, code, body, ctype):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False), MIME[".json"])
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path in ROUTES:
+            params = parse_qs(parsed.query)
+            try:
+                with connect() as conn:
+                    self._json(ROUTES[path](conn, params))
+            except Exception as e:  # never 500 silently — surface it to the UI
+                self._json({"error": str(e)}, 500)
+            return
+
+        if path.startswith("/api/"):
+            self._json({"error": "not found"}, 404)
+            return
+
+        self._serve_static(path)
+
+    def _read_json_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8")) if raw else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ApiError(400, "Malformed JSON body.")
+        if not isinstance(data, dict):
+            raise ApiError(400, "Expected a JSON object body.")
+        return data
+
+    def _handle_write(self):
+        parsed = urlparse(self.path)
+        key = (self.command, parsed.path)
+        if key not in WRITE_ROUTES:
+            if parsed.path.startswith("/api/"):
+                self._json({"error": "not found"}, 404)
+            else:
+                self._send(404, "Not found", "text/plain; charset=utf-8")
+            return
+        params = parse_qs(parsed.query)
+        conn = None
+        try:
+            body = self._read_json_body()
+            conn = write_connect()
+            with conn:  # commits on success, rolls back on exception (doesn't close)
+                result = WRITE_ROUTES[key](conn, params, body)
+            code = 201 if self.command == "POST" else 200
+            self._json(result, code)
+        except ApiError as e:
+            self._json({"error": e.message}, e.code)
+        except sqlite3.IntegrityError as e:
+            self._json({"error": f"That write would break a foreign-key link: {e}"}, 400)
+        except Exception as e:  # never 500 silently — surface it to the UI
+            self._json({"error": str(e)}, 500)
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def do_POST(self):
+        self._handle_write()
+
+    def do_PATCH(self):
+        self._handle_write()
+
+    def do_DELETE(self):
+        self._handle_write()
+
+    def _serve_static(self, path):
+        rel = "index.html" if path == "/" else path.lstrip("/")
+        full = os.path.normpath(os.path.join(WEB_DIR, rel))
+        if not full.startswith(WEB_DIR) or not os.path.isfile(full):
+            self._send(404, "Not found", "text/plain; charset=utf-8")
+            return
+        ext = os.path.splitext(full)[1]
+        with open(full, "rb") as f:
+            self._send(200, f.read(), MIME.get(ext, "application/octet-stream"))
+
+
+def main():
+    if not os.path.isfile(DB_PATH):
+        raise SystemExit(f"brain.db not found at {DB_PATH}")
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print("  Brain — knowledge base browser")
+    print(f"  Reading (read-only): {DB_PATH}")
+    print(f"  Open  ->  http://{HOST}:{PORT}\n  Ctrl-C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n  Stopped.")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
