@@ -93,6 +93,23 @@ Freeform check-ins/reflections, used across `practice` and `narrative` goals (an
 | `note`         | The check-in content.                                |
 | `created_at`   | Set automatically.                                    |
 
+### `goal_daily_logs`
+
+One row per goal per day — a lightweight behavioral log for `metric`-type goals that chart daily consistency (e.g. training/eating/rest), feeding a GitHub-style contribution heatmap and a last-7-days activity list. Nullable booleans mean "not logged" (no row, or a `NULL` field) is a distinct state from "logged false" — never conflate the two into a fabricated miss.
+
+| Column        | Meaning                                                |
+|---------------|---------------------------------------------------------|
+| `id`          | Auto-incrementing id.                                   |
+| `goal_id`     | FK to `goals.id`, cascades on delete.                   |
+| `log_date`    | Defaults to today. One row per `(goal_id, log_date)` — unique constraint. |
+| `gym`         | `0`/`1`/`NULL` — strength session happened.             |
+| `ran`         | `0`/`1`/`NULL` — running session happened.              |
+| `distance_km` | Optional, set on run days.                              |
+| `ate_clean`   | `0`/`1`/`NULL` — on-plan eating day.                     |
+| `rest_day`    | `0`/`1`/`NULL` — intentional rest, counts as a pass, not a miss. |
+| `note`        | Free-form note for the day.                              |
+| `created_at`  | Set automatically.                                       |
+
 ## `contacts`
 
 People — the CRM side of meeting notes.
