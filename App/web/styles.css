@@ -223,6 +223,7 @@ kbd {
 .icon-btn .ic { width: 15px; height: 15px; }
 .icon-btn:hover { background: var(--surface-hover); color: var(--foreground); }
 .icon-btn.danger:hover { background: var(--red-3); color: var(--red-11); }
+.icon-btn.menu-open { background: var(--surface-active); color: var(--foreground); }
 
 /* ---- Stat tiles ---- */
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 22px; }
@@ -549,6 +550,49 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .peek-kv { display: grid; grid-template-columns: 100px 1fr; gap: 6px 12px; font-size: 12.5px; }
 .peek-kv dt { color: var(--faint); }
 .peek-kv dd { color: var(--foreground); }
+
+/* ============================ File "…" menu ==========================
+   One popover instance (like .palette/.peek), positioned next to whichever
+   "..." button opened it. Same floating-surface language (hairline border,
+   --shadow-pop) as the palette/peek/tooltip family. */
+.filemenu {
+  position: fixed; z-index: 80; min-width: 190px;
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--r-md); box-shadow: var(--shadow-pop);
+  padding: 5px; opacity: 0; transform: translateY(-3px) scale(.98);
+  pointer-events: none; transition: opacity 100ms var(--ease), transform 100ms var(--ease);
+}
+.filemenu.open { opacity: 1; transform: none; pointer-events: auto; }
+.filemenu-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; font-family: inherit;
+  background: none; border: none; border-radius: var(--r-sm); padding: 7px 9px;
+  font-size: 12.5px; font-weight: 450; color: var(--foreground); cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+.filemenu-item .ic { width: 15px; height: 15px; color: var(--faint); flex: none; }
+.filemenu-item:hover, .filemenu-item:focus-visible { background: var(--surface-hover); outline: none; }
+.filemenu-sep { height: 1px; background: var(--separator); margin: 5px 2px; }
+
+/* ============================ Side peek ================================
+   A right-anchored drawer, not a centered modal: no blur, a lighter scrim,
+   and it slides on the X axis — reads as "reference alongside", distinct
+   from Center peek's heavier, centered commitment. */
+.side-peek-overlay {
+  position: fixed; inset: 0; background: rgba(8,9,10,.28);
+  z-index: 58; opacity: 0; pointer-events: none; transition: opacity 100ms var(--ease);
+}
+.side-peek-overlay.open { opacity: 1; pointer-events: auto; }
+.side-peek {
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 92vw);
+  overflow-y: auto; background: var(--surface); border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-pop); transform: translateX(16px); transition: transform 160ms var(--ease);
+}
+.side-peek-overlay.open .side-peek { transform: none; }
+.side-peek-head { display: flex; align-items: flex-start; gap: 10px; padding: 18px 18px 12px; position: sticky; top: 0; background: var(--surface); }
+.side-peek-kind { font-size: 11px; font-weight: 550; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
+.side-peek-title { font-size: 16px; font-weight: 600; letter-spacing: -.018em; margin-top: 3px; line-height: 1.3; }
+.side-peek-file { font-size: 11px; color: var(--faint); font-family: var(--font-mono); margin-top: 4px; }
+.side-peek-body { padding: 0 18px 24px; }
 
 .chip.st-pending{background:var(--surface-active);color:var(--muted);}
 .chip.st-in_progress{background:var(--amber-3);color:var(--amber-11);}
@@ -930,7 +974,7 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .doc-head > .ic { width: 15px; height: 15px; color: var(--g-accent); flex: none; }
 .doc-title { font-size: 12.5px; font-weight: 600; color: var(--foreground); }
 .doc-file { font-size: 11px; color: var(--faint); font-family: var(--font-mono); margin-right: auto; }
-.doc-edit-btn { flex: none; }
+.doc-edit-btn, .doc-more-btn { flex: none; }
 .doc-chev { width: 15px; height: 15px; color: var(--faint); flex: none; transition: transform var(--dur) var(--ease); }
 .docitem.open .doc-chev { transform: rotate(90deg); }
 .doc-body { display: none; padding: 4px 18px 16px; }
@@ -1000,6 +1044,16 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .md pre code { background: none; padding: 0; font-size: 12.5px; line-height: 1.6; color: var(--foreground); }
 .md hr { border: none; border-top: 1px solid var(--separator); margin: 20px 0; }
 
+/* ---- File full page — "…" menu's Full page option: true navigation, the
+   file takes over the whole main pane (same .gd-back affordance the goal
+   detail page uses), not an overlay. Prose width capped for a ~68ch line
+   length; the file's own markdown is otherwise unchanged from the peeks. ---- */
+.filepage { max-width: 720px; }
+.filepage-eyebrow { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--faint); font-family: var(--font-mono); margin-bottom: 8px; }
+.filepage-eyebrow .ic { width: 13px; height: 13px; color: var(--g-accent, var(--faint)); }
+.filepage-title { font-size: 24px; font-weight: 650; letter-spacing: -.025em; line-height: 1.25; margin-bottom: 18px; }
+.filepage-md { font-size: 14.5px; }
+
 @media (max-width: 760px) { .goal-grid { grid-template-columns: 1fr; } }
 @media (max-width: 720px) {
   .goal-split { grid-template-columns: 1fr; }
@@ -1023,7 +1077,8 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
   .sidebar { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, .palette, .palette-overlay, .peek, .peek-overlay { transition: none !important; animation: none !important; }
+  *, .palette, .palette-overlay, .peek, .peek-overlay,
+  .filemenu, .side-peek, .side-peek-overlay { transition: none !important; animation: none !important; }
 }
 
 /* ============================ Task form (create / edit) ============= */

@@ -32,6 +32,11 @@ const ICONS = {
   edit:     '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   trash:    '<path d="M4 7h16"/><path d="M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13"/><path d="M9.5 7V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7"/><path d="M10 11v6M14 11v6"/>',
   sidebar:  '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
+  moreH:    '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
+  peekSide:   '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+  peekCenter: '<rect x="4" y="5" width="16" height="14" rx="2"/>',
+  peekFull:   '<path d="M4 9V5a1 1 0 0 1 1-1h4"/><path d="M15 4h4a1 1 0 0 1 1 1v4"/><path d="M20 15v4a1 1 0 0 1-1 1h-4"/><path d="M9 20H5a1 1 0 0 1-1-1v-4"/>',
+  extLink:    '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 };
 function icon(name, cls = "ic") {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor"

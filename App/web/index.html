@@ -50,9 +50,16 @@
     </div>
   </div>
 
-  <!-- Detail peek — read-only viewer for a single record. -->
+  <!-- Detail peek — read-only viewer for a single record (also doubles as the
+       file "…" menu's Center peek: a focused, still-modal quick look). -->
   <div class="peek-overlay" id="peek-overlay" role="dialog" aria-modal="true" aria-label="Record detail">
     <div class="peek" id="peek" tabindex="-1"></div>
+  </div>
+
+  <!-- Side peek — quick-reference drawer for a file. Anchored to the right
+       edge so the list/view behind it stays visible and in place. -->
+  <div class="side-peek-overlay" id="side-peek-overlay" role="dialog" aria-modal="true" aria-label="File preview">
+    <div class="side-peek" id="side-peek" tabindex="-1"></div>
   </div>
 
   <script src="/icons.js"></script>

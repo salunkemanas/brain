@@ -112,6 +112,7 @@ function go(id) {
   const item = NAV.find(n => n.id === id);
   if (!item || !item.ready) return;
   current = id;
+  fileFullPageRefresh = null; // leaving any file full page that might have been open
   renderNav();
   // Leaving whatever was on screen — if it was a goal detail with its own
   // rail collapsed, that no longer applies to .main's width once we're not
@@ -1042,7 +1043,7 @@ function buildGoalSections(g) {
   }
 
   if (g.docs && g.docs.length) {
-    const browser = buildFolderBrowser(g.id, g.docs);
+    const browser = buildFolderBrowser(g.id, g.docs, g.title);
     sections.push({ key: "folder", label: "Folder", icon: "folder", count: countDocFiles(g.docs), mount: browser.mount });
   }
 
@@ -1488,7 +1489,7 @@ function countDocFiles(nodes) {
   for (const node of nodes || []) n += node.type === "folder" ? countDocFiles(node.children) : 1;
   return n;
 }
-function buildFolderBrowser(goalId, docs) {
+function buildFolderBrowser(goalId, docs, goalTitle) {
   let path = [];   // folder names from root, in navigation order
   let paneEl = null;
 
@@ -1527,7 +1528,7 @@ function buildFolderBrowser(goalId, docs) {
   // Folder rows navigate (no inline expand, no Edit — only files are
   // editable); file rows are the existing, unchanged docBlock.
   function row(node) {
-    if (node.type !== "folder") return docBlock(goalId, node, false);
+    if (node.type !== "folder") return docBlock(goalId, node, false, goalTitle);
     const r = el("div", "folder-row");
     r.tabIndex = 0;
     r.setAttribute("role", "button");
@@ -1565,7 +1566,7 @@ function buildFolderBrowser(goalId, docs) {
    GET /api/goal/doc is cached in `raw` (this closure) so Edit can seed a
    <textarea> without a second round-trip, and Cancel can revert to it
    without re-fetching. */
-function docBlock(goalId, doc, open) {
+function docBlock(goalId, doc, open, goalTitle) {
   const block = el("div", "docitem" + (open ? " open" : ""));
   // A div (not a button) so a real nested <button> (Edit) stays valid HTML —
   // same reasoning as taskRow's status toggle.
@@ -1575,9 +1576,18 @@ function docBlock(goalId, doc, open) {
   head.innerHTML = `${icon("doc", "ic")}<span class="doc-title">${esc(doc.title)}</span>
     <span class="doc-file">${esc(doc.file)}</span>
     <button class="icon-btn doc-edit-btn" title="Edit" aria-label="Edit ${esc(doc.file)}">${icon("edit", "ic")}</button>
+    <button class="icon-btn doc-more-btn" title="More options" aria-haspopup="menu" aria-label="More options for ${esc(doc.file)}">${icon("moreH", "ic")}</button>
     ${icon("chevron", "ic doc-chev")}`;
   const body = el("div", "doc-body");
   const editBtn = head.querySelector(".doc-edit-btn");
+  const moreBtn = head.querySelector(".doc-more-btn");
+  // "…" menu — Notion-style side/center/full peek + open-in-new-tab. Stops
+  // propagation so it doesn't also toggle the row's inline expand, same
+  // pattern as the Edit button just above.
+  moreBtn.onclick = (e) => {
+    e.stopPropagation();
+    fileMenu.open(moreBtn, docMenuItems(goalId, doc, goalTitle));
+  };
 
   let loaded = false;
   let raw = null;       // last-known-saved markdown, from the server
@@ -1667,6 +1677,192 @@ function docBlock(goalId, doc, open) {
   block.appendChild(body);
   if (open) load();
   return block;
+}
+
+/* ======================================================================
+   File "…" menu — Notion-style per-file options (side peek / center peek /
+   full page / open in new tab). One popover instance, reused for every
+   file row's "…" button — same singleton-overlay shape as `peek`/`palette`
+   below, just anchored to a button instead of centered.
+   ====================================================================== */
+const fileMenu = {
+  root: null, anchor: null,
+  init() {
+    this.root = el("div", "filemenu");
+    this.root.setAttribute("role", "menu");
+    document.body.appendChild(this.root);
+    document.addEventListener("mousedown", (e) => {
+      if (!this.isOpen()) return;
+      if (this.root.contains(e.target) || (this.anchor && this.anchor.contains(e.target))) return;
+      this.close();
+    });
+    window.addEventListener("resize", () => this.close());
+    window.addEventListener("scroll", () => this.close(), true);
+  },
+  isOpen() { return this.root.classList.contains("open"); },
+  open(anchorBtn, items) {
+    if (this.anchor) this.anchor.classList.remove("menu-open");
+    this.anchor = anchorBtn;
+    anchorBtn.classList.add("menu-open");
+    this.root.innerHTML = items.map((it, i) => it.divider
+      ? `<div class="filemenu-sep" role="separator"></div>`
+      : `<button class="filemenu-item" role="menuitem" data-i="${i}">${icon(it.icon, "ic")}<span>${esc(it.label)}</span></button>`
+    ).join("");
+    this.root.querySelectorAll(".filemenu-item").forEach(b => {
+      b.onclick = () => { const it = items[+b.dataset.i]; this.close(); it.run(); };
+    });
+    this.root.classList.add("open");
+    this.position(anchorBtn);
+  },
+  position(anchorBtn) {
+    const r = anchorBtn.getBoundingClientRect();
+    const mr = this.root.getBoundingClientRect();
+    const gap = 4;
+    let left = r.right - mr.width;
+    left = Math.max(8, Math.min(left, window.innerWidth - mr.width - 8));
+    let top = r.bottom + gap;
+    if (top + mr.height > window.innerHeight - 8) top = r.top - mr.height - gap;
+    this.root.style.left = `${Math.round(left)}px`;
+    this.root.style.top = `${Math.round(Math.max(8, top))}px`;
+  },
+  close() {
+    if (!this.isOpen()) return;
+    this.root.classList.remove("open");
+    if (this.anchor) this.anchor.classList.remove("menu-open");
+    this.anchor = null;
+  },
+};
+
+// Builds a URL hash the app can read on load — this SPA has no per-file
+// route otherwise, so this is the "best available equivalent" of a
+// file-level URL: what Full page pushes and Open-in-new-tab opens.
+function docHash(goalId, file) {
+  return `#/goal/${goalId}/doc/${encodeURIComponent(file)}`;
+}
+function docMenuItems(goalId, doc, goalTitle) {
+  return [
+    { icon: "peekSide", label: "Side peek", run: () => sidePeek.open(goalId, doc) },
+    { icon: "peekCenter", label: "Center peek", run: () => peek.openDoc(goalId, doc) },
+    { icon: "peekFull", label: "Full page", run: () => openFilePage(goalId, { ...doc, goalTitle }) },
+    { divider: true },
+    { icon: "extLink", label: "Open in new tab", run: () => window.open(docHash(goalId, doc.file), "_blank", "noopener") },
+  ];
+}
+
+/* ---- Side peek — quick-reference drawer for one file. Deliberately a
+   separate overlay from `peek` (not another `kind`): it's a different
+   product (right-anchored, light scrim, background stays visible/in-place)
+   and this keeps the two independently open-able rather than sharing state. ---- */
+const sidePeek = {
+  overlay: null, container: null, lastFocus: null,
+  init() {
+    this.overlay = $("#side-peek-overlay");
+    this.container = $("#side-peek");
+    this.overlay.addEventListener("mousedown", e => { if (e.target === this.overlay) this.close(); });
+  },
+  async open(goalId, doc) {
+    this.lastFocus = document.activeElement;
+    this.overlay.classList.add("open");
+    this.paint(doc, `<div class="skeleton" style="height:120px"></div>`);
+    this.container.focus();
+    try {
+      const d = await api(`/api/goal/doc?id=${goalId}&file=${encodeURIComponent(doc.file)}`);
+      if (d.error) throw new Error(d.error);
+      this.paint(doc, `<div class="md">${mdToHtml(d.markdown)}</div>`);
+    } catch (e) {
+      this.paint(doc, emptyState("spark", "Couldn’t load", e.message));
+    }
+  },
+  paint(doc, bodyHtml) {
+    this.container.innerHTML = `
+      <div class="side-peek-head">
+        <div>
+          <div class="side-peek-kind">File</div>
+          <div class="side-peek-title">${esc(doc.title || doc.file)}</div>
+          <div class="side-peek-file">${esc(doc.file)}</div>
+        </div>
+        <button class="peek-close" aria-label="Close">${icon("close")}</button>
+      </div>
+      <div class="side-peek-body">${bodyHtml}</div>`;
+    this.container.querySelector(".peek-close").onclick = () => this.close();
+  },
+  close() { this.overlay.classList.remove("open"); this.lastFocus?.focus?.(); },
+  isOpen() { return this.overlay.classList.contains("open"); },
+};
+
+/* ---- Full page — true navigation, the file takes over `#view` (the same
+   move the goal detail page makes), with the usual Back affordance rather
+   than a close button. Pushes a `#/goal/:id/doc/:file` URL so this state
+   is what Open-in-new-tab opens and what a reload/back lands back on. ---- */
+let fileFullPageRefresh = null;
+function openFilePage(goalId, doc) {
+  history.pushState(null, "", docHash(goalId, doc.file));
+  renderFilePage(goalId, doc);
+}
+async function renderFilePage(goalId, doc, { silent = false } = {}) {
+  fileFullPageRefresh = () => renderFilePage(goalId, doc, { silent: true });
+  current = "goals";
+  renderNav();
+  const root = $("#view");
+  if (!silent) root.innerHTML = `<div class="skeleton" style="height:220px;border-radius:10px"></div>`;
+
+  let markdown = null, error = null;
+  try {
+    const d = await api(`/api/goal/doc?id=${goalId}&file=${encodeURIComponent(doc.file)}`);
+    if (d.error) throw new Error(d.error);
+    markdown = d.markdown;
+  } catch (e) { error = e; }
+
+  root.innerHTML = "";
+  const head = el("div", "gd-head");
+  const back = el("button", "gd-back");
+  back.innerHTML = `${icon("chevronLeft", "ic")}<span>Back to ${esc(doc.goalTitle || "goal")}</span>`;
+  back.onclick = () => {
+    fileFullPageRefresh = null;
+    history.pushState(null, "", location.pathname + location.search);
+    VIEWS.goals.mode = "detail"; VIEWS.goals.detailId = goalId; VIEWS.goals.section = "folder";
+    VIEWS.goals.render($("#view"));
+  };
+  head.appendChild(back);
+  root.appendChild(head);
+
+  const page = el("div", "filepage");
+  if (error) {
+    page.appendChild(el("div", "card", emptyState("doc", "Couldn’t load this file", error.message)));
+  } else {
+    page.innerHTML = `
+      <div class="filepage-eyebrow">${icon("doc", "ic")}<span>${esc(doc.file)}</span></div>
+      <h1 class="filepage-title">${esc(doc.title || doc.file)}</h1>
+      <div class="md filepage-md">${mdToHtml(markdown)}</div>`;
+  }
+  root.appendChild(page);
+  if (!silent) window.scrollTo(0, 0);
+}
+
+// Resolves a {goalId, file} hash route to the doc node (for its title) by
+// walking the goal's doc tree — falls back to a filename-derived title if
+// the file no longer exists there, rather than failing the whole route.
+function findDocNode(nodes, file) {
+  for (const n of nodes || []) {
+    if (n.type === "file" && n.file === file) return n;
+    if (n.type === "folder") { const f = findDocNode(n.children, file); if (f) return f; }
+  }
+  return null;
+}
+function parseDocHash(hash) {
+  const m = /^#\/goal\/(\d+)\/doc\/(.+)$/.exec(hash || "");
+  return m ? { goalId: +m[1], file: decodeURIComponent(m[2]) } : null;
+}
+async function routeToDocHash(route) {
+  let doc = null, goalTitle = null;
+  try {
+    const { goal } = await api(`/api/goal?id=${route.goalId}`);
+    if (goal) { doc = findDocNode(goal.docs, route.file); goalTitle = goal.title; }
+  } catch { /* fall through to the filename fallback below */ }
+  if (!doc) doc = { file: route.file, title: route.file.split("/").pop().replace(/\.md$/i, "") };
+  doc.goalTitle = goalTitle;
+  current = "goals"; renderNav();
+  renderFilePage(route.goalId, doc);
 }
 
 // Minimal markdown renderer — headings, bold/italic/code, lists, quotes, fences,
@@ -1987,6 +2183,20 @@ const peek = {
     this.overlay.addEventListener("mousedown", e => { if (e.target === this.overlay) this.close(); });
   },
   openTask(t) { this.render("task", t); },
+  // Center peek for a file — the "…" menu's focused-reading option. Shares
+  // this same overlay/CSS as record peeks (it's the same product: a
+  // focused, still-modal quick look), just fetched from the goal-doc
+  // endpoint instead of /api/record.
+  async openDoc(goalId, doc) {
+    this.render("doc", { title: doc.title, file: doc.file }, true);
+    try {
+      const d = await api(`/api/goal/doc?id=${goalId}&file=${encodeURIComponent(doc.file)}`);
+      if (d.error) throw new Error(d.error);
+      this.render("doc", { title: doc.title, file: doc.file, markdown: d.markdown });
+    } catch (e) {
+      this.container.innerHTML = `<div class="peek-body">${emptyState("spark", "Couldn’t load", e.message)}</div>`;
+    }
+  },
   async openRecord(kind, id) {
     this.render(kind, null, true);
     try {
@@ -2088,6 +2298,13 @@ function peekMarkup(kind, r) {
     return peekShell("Project", r.name, meta,
       proseBlock("Description", r.description) + proseBlock("Notes", r.notes) +
       (dates.length ? `<div class="peek-divider"></div><dl class="peek-kv">${dates.map(d => `<dt>${d[0]}</dt><dd>${esc(d[1])}</dd>`).join("")}</dl>` : ""));
+  }
+  if (kind === "doc") {
+    const meta = `<span class="chip">${icon("doc")}${esc(r.file)}</span>`;
+    const body = r.markdown == null
+      ? `<div class="skeleton" style="height:120px"></div>`
+      : `<div class="md">${mdToHtml(r.markdown)}</div>`;
+    return peekShell("File", r.title || r.file, meta, body);
   }
   return `<div class="peek-body">${emptyState("spark", "Unsupported", "No viewer for this record type.")}</div>`;
 }
@@ -2344,20 +2561,46 @@ document.addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     palette.isOpen() ? palette.close() : palette.open();
+  } else if (e.key === "Escape" && fileMenu.isOpen()) {
+    fileMenu.close();
+  } else if (e.key === "Escape" && sidePeek.isOpen()) {
+    sidePeek.close();
   } else if (e.key === "Escape" && peek.isOpen()) {
     peek.close();
   }
 });
 // We don't own the DB — refresh the active view when the window regains focus.
-window.addEventListener("focus", () => { if (!palette.isOpen() && !peek.isOpen() && VIEWS[current]) VIEWS[current].render($("#view")); });
+// A file full page isn't in the VIEWS registry (it replaces #view directly,
+// like a goal detail does), so it gets its own quiet re-fetch instead of
+// falling through to VIEWS[current].render — which would blow it away and
+// silently drop the owner back on the goal page underneath.
+window.addEventListener("focus", () => {
+  if (palette.isOpen() || peek.isOpen() || sidePeek.isOpen()) return;
+  if (fileFullPageRefresh) { fileFullPageRefresh(); return; }
+  if (VIEWS[current]) VIEWS[current].render($("#view"));
+});
+// Browser back/forward after a Full page navigation (pushState doesn't fire
+// hashchange, so this is the event that actually fires).
+window.addEventListener("popstate", () => {
+  const route = parseDocHash(location.hash);
+  if (route) routeToDocHash(route);
+});
 
 renderNav();
 initSidebarCollapse();
 palette.init();
 peek.init();
+sidePeek.init();
+fileMenu.init();
 taskForm.init();
 toast.init();
-go("home");
+
+// Boot into a file's full page if the URL asks for one (Open-in-new-tab /
+// a reload of a Full page / browser back-forward into one) — otherwise the
+// normal Home landing.
+const bootRoute = parseDocHash(location.hash);
+if (bootRoute) routeToDocHash(bootRoute);
+else go("home");
 
 // __DEMO_HOOK__ (temporary, removed after screenshots)
 (function () {
