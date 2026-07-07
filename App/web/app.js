@@ -238,6 +238,8 @@ const VIEWS = {
       root.innerHTML = "";
       root.appendChild(pageHead({ eyebrow: greeting(), title: "Today", date: longDate(d.today) }));
       root.appendChild(statsRow(d.counts));
+      const dailySec = homeGoalsSection(d.daily_log_goals);
+      if (dailySec) root.appendChild(dailySec);
       const grid = el("div", "grid");
       grid.appendChild(tasksColumn(d.open_tasks));
       grid.appendChild(sideColumn(d.recent_journal, d.upcoming_meetings));
@@ -615,7 +617,7 @@ VIEWS.goals = {
          <span class="gtype">${icon(meta.icon, "ic")}${esc(goalTypeLabel(g))}</span>
        </div>
        ${sub ? `<div class="gsub">${esc(sub)}</div>` : ""}
-       <div class="gcard-body">${goalWidget(g, false)}</div>`;
+       <div class="gcard-body">${goalWidget(g, false)}${miniHeatmapBlock(g)}</div>`;
     card.onclick = () => this.openDetail(g.id);
     return card;
   },
@@ -894,6 +896,18 @@ function buildGoalSections(g) {
   const ov = el("div", "gd-overview");
   ov.innerHTML = (g.description ? `<p class="gd-prose">${esc(g.description)}</p>` : "") +
     `<div class="gd-progress">${goalWidget(g, false)}</div>`;
+  // Daily-log heatmap + activity list — general capability on any metric-type
+  // goal (the progress_type this behavioral log extends), not one goal id.
+  if (g.progress_type === "metric") {
+    const yearWrap = el("div");
+    yearWrap.innerHTML = `<div class="gd-daily-head">Daily signal</div>`;
+    yearWrap.appendChild(ghYearCard(g.daily_logs));
+    ov.appendChild(yearWrap);
+
+    const listWrap = el("div", "gd-daily-list");
+    listWrap.innerHTML = `<div class="gd-daily-head">Last 7 days</div>${dailyLogList(g.daily_logs)}`;
+    ov.appendChild(listWrap);
+  }
   if (g.project_id) {
     const link = el("button", "gd-link");
     link.innerHTML = `${icon("project", "ic")}
@@ -924,7 +938,7 @@ function buildGoalSections(g) {
 
   const mt = p.metrics || [];
   if (g.progress_type === "metric" || mt.length) {
-    sections.push({ key: "metrics", label: "Metrics", icon: "target", count: mt.length, body: metricWidget(p, true) });
+    sections.push({ key: "metrics", label: "Metrics", icon: "target", count: mt.length, node: metricsTabNode(g, p) });
   }
 
   const refl = p.reflections || [];
@@ -950,8 +964,8 @@ function buildGoalSections(g) {
 
   if (g.docs && g.docs.length) {
     const wrap = el("div", "gd-docs");
-    g.docs.forEach((d, i) => wrap.appendChild(docBlock(g.id, d, i === 0)));
-    sections.push({ key: "folder", label: "Folder", icon: "folder", count: g.docs.length, node: wrap });
+    g.docs.forEach((node, i) => wrap.appendChild(docTreeNode(g.id, node, i === 0)));
+    sections.push({ key: "folder", label: "Folder", icon: "folder", count: countDocFiles(g.docs), node: wrap });
   }
 
   return sections;
@@ -987,29 +1001,545 @@ function shortDate(iso) {
   return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/* ---- Folder docs: tiny zero-dep markdown → HTML ------------------------ */
+/* ======================================================================
+   Daily-log heatmap + last-7-days activity list — a general capability on
+   any `metric`-type goal (the progress_type this behavioral log extends),
+   not hardcoded to one goal id. Both views read `goal.daily_logs` (the
+   goal's full goal_daily_logs history, however sparse) and derive a 0–4
+   "signal strength" per day: how many of {gym, ran, ate_clean, rest_day}
+   were true. A rest day counts as a pass, exactly like a workout — one of
+   four signals, not a miss. No row, and a row where every signal is false,
+   both render as level 0: GitHub's own rule is color marks positive signal
+   only, so "no data yet" and "a quiet day" read as the same shade of
+   nothing at this glance layer. "Grey reads as early, never broken."
+   ====================================================================== */
+function dailyLogMap(logs) {
+  const m = new Map();
+  (logs || []).forEach(r => m.set(r.log_date, r));
+  return m;
+}
+function dayLevel(row) {
+  if (!row) return 0;
+  return [row.gym, row.ran, row.ate_clean, row.rest_day].filter(v => v === 1).length;
+}
+function isoDaysAgo(n) {
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n);
+  return localDayKey(d);
+}
+function truncate(s, n) {
+  s = String(s || "").trim();
+  return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
+}
+function ghCellHtml(level, dateIso) {
+  const lvl = Math.min(4, level || 0);
+  const title = dateIso ? `${lvl ? lvl + " of 4 signals" : "No signal logged"} · ${esc(shortDate(dateIso))}` : "";
+  return `<span class="gh-cell"${lvl ? ` data-lvl="${lvl}"` : ""}${title ? ` title="${title}"` : ""}></span>`;
+}
+
+// Compact strip — Home's mini widget. Oldest on the left, today on the
+// right, matching GitHub's own read direction. Reports its own total so the
+// caller can show an honest "nothing logged yet" caption instead of a mute
+// strip with no explanation.
+function ghStrip(logs, days) {
+  const map = dailyLogMap(logs);
+  let total = 0;
+  const cells = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const iso = isoDaysAgo(i);
+    const lvl = dayLevel(map.get(iso));
+    if (lvl) total++;
+    cells.push(ghCellHtml(lvl, iso));
+  }
+  return { html: `<div class="gh-strip">${cells.join("")}</div>`, total };
+}
+
+// Full calendar-year grid — GitHub's own contribution-graph treatment:
+// Sunday-start weeks, a month label on the week containing that month's
+// 1st, sparse Mon/Wed/Fri day labels, cells invisible until real signal.
+function ghYearCard(logs, year) {
+  year = year || new Date().getFullYear();
+  const map = dailyLogMap(logs);
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const cur = new Date(year, 0, 1);
+  cur.setDate(cur.getDate() - cur.getDay()); // back up to the Sunday on/before Jan 1
+  const todayKey = localDayKey(new Date());
+  let total = 0, weekIndex = 0, todayWeek = -1;
+  const weekCols = [], monthLabels = [];
+  while (true) {
+    const cellsHtml = [];
+    let monthAt = null;
+    for (let d = 0; d < 7; d++) {
+      const inYear = cur.getFullYear() === year;
+      if (inYear) {
+        const iso = localDayKey(cur);
+        const lvl = dayLevel(map.get(iso));
+        if (lvl) total++;
+        if (cur.getDate() === 1) monthAt = monthNames[cur.getMonth()];
+        if (iso === todayKey) todayWeek = weekIndex;
+        cellsHtml.push(ghCellHtml(lvl, iso));
+      } else {
+        cellsHtml.push(`<span class="gh-cell" style="visibility:hidden"></span>`);
+      }
+      cur.setDate(cur.getDate() + 1);
+    }
+    weekCols.push(`<div class="gh-week">${cellsHtml.join("")}</div>`);
+    if (monthAt) monthLabels.push({ i: weekIndex, text: monthAt });
+    weekIndex++;
+    if (cur.getFullYear() > year) break;
+  }
+  const monthsHtml = Array.from({ length: weekIndex }, (_, i) =>
+    `<span>${esc((monthLabels.find(ml => ml.i === i) || {}).text || "")}</span>`).join("");
+
+  const card = el("div", "ghcard");
+  card.innerHTML = `
+    <div class="ghcard-head">
+      <div class="ghcard-title">${total} day${total === 1 ? "" : "s"} tracked in ${year}</div>
+    </div>
+    <div class="gh-scroll">
+      <div class="gh-months">${monthsHtml}</div>
+      <div class="gh-body">
+        <div class="gh-daylabels"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div>
+        <div class="gh-weeks">${weekCols.join("")}</div>
+      </div>
+    </div>
+    <div class="ghcard-foot">
+      <span class="gh-help">Each cell is a day — it lights up once gym, a run, clean eating, or a rest day is logged.</span>
+      <div class="gh-legend">Less
+        <span class="gh-cell" data-lvl="1"></span><span class="gh-cell" data-lvl="2"></span>
+        <span class="gh-cell" data-lvl="3"></span><span class="gh-cell" data-lvl="4"></span>
+      More</div>
+    </div>`;
+  // Open scrolled to "today" (with a little empty future in view) rather
+  // than defaulting to the far edge, which for a Jan–Dec grid would be a
+  // wall of hidden/blank December.
+  requestAnimationFrame(() => {
+    const scroller = card.querySelector(".gh-scroll");
+    if (scroller && todayWeek >= 0) {
+      const cellStep = 14; // 11px cell + 3px gap — matches .gh-weeks/.gh-months
+      scroller.scrollLeft = Math.max(0, todayWeek * cellStep - scroller.clientWidth + 160);
+    }
+  });
+  return card;
+}
+
+// Last-7-days activity list — most recent day first, one row per day.
+function dailyLogRowHtml(iso, row, isToday) {
+  const lvl = dayLevel(row);
+  const parts = [];
+  if (row) {
+    if (row.gym) parts.push("Gym");
+    if (row.ran) parts.push(row.distance_km != null ? `Ran ${fmtNum(row.distance_km)} km` : "Ran");
+    if (row.rest_day) parts.push("Rest day");
+    if (row.ate_clean === 1) parts.push("Ate clean");
+    else if (row.ate_clean === 0) parts.push("Off plan");
+  }
+  const text = parts.length ? parts.join(" · ")
+    : row ? (row.note ? truncate(row.note, 64) : "Logged · no signal")
+    : (isToday ? "Not logged yet" : "Not logged");
+  const muted = !parts.length;
+  const title = row && row.note ? esc(row.note) : "";
+  return `<div class="act7-row"${title ? ` title="${title}"` : ""}>
+    ${ghCellHtml(lvl, row ? iso : null)}
+    <span class="act7-date">${esc(relDay(iso))}</span>
+    <span class="act7-text${muted ? " muted" : ""}">${esc(text)}</span></div>`;
+}
+// mode: "days" (default) — a fixed calendar-day window, one row per day
+// including "Not logged" placeholders for days with no goal_daily_logs row.
+// This is Overview's 7-day-glance shape and its Home-card caller; unchanged.
+// mode: "activities" — the N most recently *logged* rows only (real
+// goal_daily_logs entries, however sparse the signal), no calendar padding
+// and no placeholder rows. Used by the Metrics tab's "last 7 activities" list.
+function dailyLogList(logs, count = 7, mode = "days") {
+  const todayKey = localDayKey(new Date());
+  if (mode === "activities") {
+    const rows = (logs || [])
+      .filter(r => r && r.log_date)
+      .slice()
+      .sort((a, b) => (a.log_date < b.log_date ? 1 : a.log_date > b.log_date ? -1 : 0))
+      .slice(0, count);
+    if (!rows.length) {
+      return promptRow("No activity logged yet", "Once a day is logged here, the most recent ones show up in this list.");
+    }
+    const rowsHtml = rows.map(r => dailyLogRowHtml(r.log_date, r, r.log_date === todayKey));
+    return `<div class="act7-list">${rowsHtml.join("")}</div>`;
+  }
+  const map = dailyLogMap(logs);
+  const rowsHtml = [];
+  for (let i = 0; i < count; i++) {
+    const iso = isoDaysAgo(i);
+    rowsHtml.push(dailyLogRowHtml(iso, map.get(iso), iso === todayKey));
+  }
+  return `<div class="act7-list">${rowsHtml.join("")}</div>`;
+}
+
+/* ======================================================================
+   Weekly mileage — Strava-style line chart, Metrics-tab hero. Sums
+   goal_daily_logs.distance_km by Sunday-start week (matching the heatmap's
+   own week convention) over the last 12 weeks. Sparse-by-construction: with
+   one real logged run, 11 of 12 points sit at the zero baseline and the
+   current week's point is the only one with signal — that's the honest
+   read, not a bug (see the "don't fabricate history" note this shipped with).
+   ====================================================================== */
+function isoWeekStart(d) {
+  const s = new Date(d); s.setHours(0, 0, 0, 0); s.setDate(s.getDate() - s.getDay());
+  return s;
+}
+// Weekly (gym-style) rollup for the last N Sunday-start weeks, oldest first,
+// current (still-counting) week last — same read direction as the heatmap.
+function weeklyMileage(logs, weeksCount) {
+  const map = dailyLogMap(logs);
+  const curWeekStart = isoWeekStart(new Date());
+  const out = [];
+  for (let w = weeksCount - 1; w >= 0; w--) {
+    const start = new Date(curWeekStart); start.setDate(start.getDate() - w * 7);
+    let km = 0, sessions = 0;
+    for (let d = 0; d < 7; d++) {
+      const day = new Date(start); day.setDate(day.getDate() + d);
+      const row = map.get(localDayKey(day));
+      if (row && row.ran === 1) { sessions++; if (row.distance_km != null) km += row.distance_km; }
+    }
+    out.push({ start, km, sessions });
+  }
+  return out;
+}
+// Short month label if this week's span crosses a month's 1st — used both as
+// a subtle gridline anchor and the x-axis tick, same convention as the
+// full-year heatmap's own month labels.
+function weekMonthLabel(weekStart) {
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(weekStart); d.setDate(d.getDate() + i);
+    if (d.getDate() === 1) return d.toLocaleDateString(undefined, { month: "short" }).toUpperCase();
+  }
+  return null;
+}
+function weekRangeLabel(start) {
+  const end = new Date(start); end.setDate(end.getDate() + 6);
+  const fmt = d => d.toLocaleDateString(undefined, { month: "short", day: "numeric" }).toUpperCase();
+  return `${fmt(start)} – ${fmt(end)}`;
+}
+// Round a chart max up to a clean 1/2/5/10× step — never a jagged axis top.
+function niceMax(v) {
+  if (!v || v <= 0) return 5;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(v)));
+  const residual = v / magnitude;
+  const step = residual <= 1 ? 1 : residual <= 2 ? 2 : residual <= 5 ? 5 : 10;
+  return step * magnitude;
+}
+function mileageSvg(weeks) {
+  const VBW = 600, VBH = 140, padTop = 14, padBottom = 10;
+  const n = weeks.length;
+  const vals = weeks.map(w => w.km);
+  const max = niceMax(Math.max(...vals, 0) * 1.15);
+  const stepX = n > 1 ? VBW / (n - 1) : 0;
+  const plotH = VBH - padTop - padBottom;
+  const pts = vals.map((v, i) => ({ x: i * stepX, y: padTop + (1 - v / max) * plotH }));
+  let grid = "";
+  weeks.forEach((w, i) => {
+    if (!weekMonthLabel(w.start)) return;
+    const p = pts[i];
+    grid += `<line x1="${p.x.toFixed(1)}" y1="${padTop}" x2="${p.x.toFixed(1)}" y2="${(VBH - padBottom).toFixed(1)}" stroke="var(--border)" stroke-width="1" opacity=".5"/>`;
+  });
+  const polyStr = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const areaPath = `M${pts[0].x.toFixed(1)},${(VBH - padBottom).toFixed(1)} L${pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" L")} L${pts[pts.length - 1].x.toFixed(1)},${(VBH - padBottom).toFixed(1)} Z`;
+  // Three separate layers per point, in paint order: a hover "halo" (the same
+  // solid+glow language the current week gets permanently, replayed transiently
+  // on hover), the small visible dot, then an oversized invisible hit-target on
+  // top — hovering anywhere near a point (not just its 3px dot) fires the tip.
+  let halos = "", dots = "", hits = "";
+  pts.forEach((p, i) => {
+    const w = weeks[i];
+    const isCur = i === pts.length - 1;
+    const cx = p.x.toFixed(1), cy = p.y.toFixed(1);
+    const label = `${weekRangeLabel(w.start)} · ${fmtNum(w.km)} km${w.sessions ? " · " + w.sessions + " session" + (w.sessions === 1 ? "" : "s") : ""}${isCur ? " · still counting" : ""}`;
+    if (isCur) {
+      halos += `<circle cx="${cx}" cy="${cy}" r="13" fill="var(--mileage-orange)" opacity=".22"/>`;
+      halos += `<circle class="mg-halo" data-i="${i}" cx="${cx}" cy="${cy}" r="13" fill="var(--mileage-orange)"/>`;
+      dots += `<circle class="mg-dot" data-i="${i}" cx="${cx}" cy="${cy}" r="4.5" fill="var(--mileage-orange)"/>`;
+    } else {
+      halos += `<circle class="mg-halo" data-i="${i}" cx="${cx}" cy="${cy}" r="13" fill="var(--mileage-orange)"/>`;
+      dots += `<circle class="mg-dot" data-i="${i}" cx="${cx}" cy="${cy}" r="3" fill="var(--surface)" stroke="var(--mileage-orange)" stroke-width="1.6"/>`;
+    }
+    hits += `<circle class="mg-hit" data-i="${i}" data-range="${esc(weekRangeLabel(w.start))}" data-km="${esc(fmtNum(w.km))}" cx="${cx}" cy="${cy}" r="15" fill="transparent"><title>${esc(label)}</title></circle>`;
+  });
+  const gradId = "mg-mileage-" + Math.random().toString(36).slice(2, 8);
+  return `<svg viewBox="0 0 ${VBW} ${VBH}" role="img" aria-label="Weekly running mileage, last ${n} weeks">
+    <defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="var(--mileage-orange)" stop-opacity=".30"/>
+      <stop offset="1" stop-color="var(--mileage-orange)" stop-opacity="0"/>
+    </linearGradient></defs>
+    ${grid}
+    <path d="${areaPath}" fill="url(#${gradId})"/>
+    <polyline points="${polyStr}" fill="none" stroke="var(--mileage-orange)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${halos}
+    ${dots}
+    ${hits}
+  </svg>`;
+}
+// Wires per-point hover interaction onto a rendered mileageSvg(): shows a
+// positioned tooltip (date range + distance, same framing as the card's own
+// stat row) and toggles the "on" state that re-triggers the current-week
+// point's own solid+glow treatment for whichever point is under the cursor.
+// Mouse-only (mouseenter/mouseleave) by design — matches the Activity feed's
+// own hover-tooltip pattern (native title + no keyboard path) rather than
+// inventing a richer a11y contract for one chart.
+function wireMileageHover(card) {
+  const plot = card.querySelector(".stravacard-plot");
+  const svg = plot && plot.querySelector("svg");
+  if (!plot || !svg) return;
+  const VBW = 600, VBH = 140;
+  const tip = el("div", "chart-tip");
+  tip.setAttribute("aria-hidden", "true");
+  plot.appendChild(tip);
+  const setOn = (i) => {
+    svg.querySelectorAll(".mg-halo, .mg-dot").forEach(node => {
+      node.classList.toggle("on", node.dataset.i === i);
+    });
+  };
+  const show = (hit) => {
+    setOn(hit.dataset.i);
+    tip.innerHTML = `<span class="chart-tip-range">${esc(hit.dataset.range)}</span><span class="chart-tip-dot">·</span><span class="chart-tip-val">${esc(hit.dataset.km)} km</span>`;
+    tip.classList.add("show");
+    const cx = parseFloat(hit.getAttribute("cx")), cy = parseFloat(hit.getAttribute("cy"));
+    const pw = plot.clientWidth || VBW, ph = plot.clientHeight || VBH;
+    const px = (cx / VBW) * pw, py = (cy / VBH) * ph;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = Math.max(6, Math.min(px - tw / 2, pw - tw - 6));
+    let top = py - th - 12;
+    if (top < 2) top = py + 16; // flip below if the card's too short above (rare)
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+  };
+  const hide = () => { tip.classList.remove("show"); setOn(null); };
+  svg.querySelectorAll(".mg-hit").forEach(hit => {
+    hit.addEventListener("mouseenter", () => show(hit));
+    hit.addEventListener("mouseleave", hide);
+  });
+  plot.addEventListener("mouseleave", hide);
+}
+function mileageXLabels(weeks) {
+  const n = weeks.length;
+  const labels = [];
+  weeks.forEach((w, i) => { const m = weekMonthLabel(w.start); if (m) labels.push({ i, text: m }); });
+  return labels.map(l => `<span style="left:${n <= 1 ? 0 : (l.i / (n - 1)) * 100}%">${esc(l.text)}</span>`).join("");
+}
+// The Strava-style card itself — a DOM node (not a string) since it composes
+// a chart + stat row, matching ghYearCard's own return convention. Falls back
+// to the same honest "no runs yet" prompt as every other ungraphable metric
+// rather than rendering a flat, meaningless line at zero.
+function mileageCard(logs) {
+  const hasAnyRun = (logs || []).some(r => r.ran === 1 || r.distance_km != null);
+  if (!hasAnyRun) {
+    return el("div", null, promptRow("No runs logged yet", "Weekly distance will chart here once you log a few runs."));
+  }
+  const weeks = weeklyMileage(logs, 12);
+  const cur = weeks[weeks.length - 1];
+  const avg = cur.sessions ? cur.km / cur.sessions : 0;
+  const card = el("div", "stravacard");
+  card.innerHTML = `
+    <div class="stravacard-eyebrow">This week</div>
+    <div class="stravacard-head">${esc(weekRangeLabel(cur.start))}</div>
+    <div class="stravacard-stats">
+      <div class="stravacard-stat"><span class="k">Distance</span><span class="v">${fmtNum(cur.km)} km</span></div>
+      <div class="stravacard-stat"><span class="k">Sessions</span><span class="v">${cur.sessions}</span></div>
+      <div class="stravacard-stat"><span class="k">Avg / run</span><span class="v">${cur.sessions ? fmtNum(avg) + " km" : "—"}</span></div>
+    </div>
+    <div class="stravacard-section">Last ${weeks.length} weeks</div>
+    <div class="stravacard-plot" style="height:140px;">${mileageSvg(weeks)}</div>
+    <div class="stravacard-xlabels">${mileageXLabels(weeks)}</div>`;
+  wireMileageHover(card);
+  return card;
+}
+
+/* Metrics tab — two-column layout (mileage chart left, Activity feed right),
+   with the existing target-metric bars + habit rings kept as a "vitals" strip
+   up top. General on any metric-type goal (distance_km/ran/gym/etc are all
+   schema-generic goal_daily_logs columns), not hardcoded to one goal id. */
+function metricsTabNode(g, p) {
+  const wrap = el("div", "gd-metrics-tab");
+  wrap.innerHTML = `<div class="gd-metrics-top">${metricWidget(p, true)}</div>`;
+  const cols = el("div", "gd-metrics-cols");
+  const activity = el("div", "gd-metrics-activity");
+  activity.innerHTML = `<div class="gd-daily-head">Last 7 activities</div>
+    <div class="gd-metrics-activity-scroll">${dailyLogList(g.daily_logs, 7, "activities")}</div>`;
+  const chart = el("div", "gd-metrics-chart");
+  chart.appendChild(mileageCard(g.daily_logs));
+  cols.appendChild(chart);
+  cols.appendChild(activity);
+  wrap.appendChild(cols);
+  return wrap;
+}
+
+// Mini 14-day heatmap strip appended to the Goals-grid card and the Home
+// card (only) — same eligibility rule (metric-type goals) and same .gh-cell
+// language as everywhere else this behavioral log shows up. Deliberately NOT
+// folded into goalWidget()/metricWidget() itself: that shared widget also
+// renders inside the goal detail page's Overview compact-progress block,
+// which already carries its own full-year heatmap + 7-day list — stacking
+// a second, redundant strip in there would be noise, not signal.
+function miniHeatmapBlock(g) {
+  if (g.progress_type !== "metric") return "";
+  const strip = ghStrip(g.daily_logs, 14);
+  return `<div class="gh-mini">
+    <div class="gh-mini-label">Last 14 days</div>
+    ${strip.html}
+    ${strip.total === 0 ? `<div class="gh-mini-empty">No days logged yet</div>` : ""}
+  </div>`;
+}
+
+/* ---- Folder docs: tiny zero-dep markdown → HTML ------------------------
+   `g.docs` is a tree (server.py's list_goal_docs walks the goal's on-disk
+   folder to arbitrary depth): each node is {type:"file", file, title} or
+   {type:"folder", name, path, children}. `file`/`path` are "/"-joined paths
+   relative to the goal's folder (e.g. "Prep Materials/Notes/Product Design.md"),
+   which the existing GET/PUT /api/goal/doc?file= endpoints already accept as-is
+   — only the listing needed to learn to recurse; read/write already did.
+   docTreeNode dispatches each node to a file leaf (docBlock, unchanged) or a
+   folder branch (folderBlock, collapsible, indenting its own children the
+   same way one level deeper). Only the very first top-level file auto-opens
+   (matching the old flat-list behavior of showing the README immediately) —
+   nested folders start collapsed so opening one never fires a hidden fetch.
+   A folder shows up as soon as it exists on disk, even before it has any
+   .md content — expanding an empty one shows a prompt instead of nothing,
+   rather than the folder itself being hidden until it's populated. */
+function countDocFiles(nodes) {
+  let n = 0;
+  for (const node of nodes || []) n += node.type === "folder" ? countDocFiles(node.children) : 1;
+  return n;
+}
+function docTreeNode(goalId, node, openFirst) {
+  return node.type === "folder" ? folderBlock(goalId, node) : docBlock(goalId, node, !!openFirst);
+}
+function folderBlock(goalId, node) {
+  const block = el("div", "docfolder");
+  const head = el("div", "docfolder-head");
+  head.tabIndex = 0;
+  head.setAttribute("role", "button");
+  head.setAttribute("aria-expanded", "false");
+  const count = countDocFiles(node.children);
+  head.innerHTML = `${icon("folder", "ic")}<span class="doc-title">${esc(node.name)}</span>
+    <span class="docfolder-count">${count ? `${count} file${count === 1 ? "" : "s"}` : "Empty"}</span>
+    ${icon("chevron", "ic doc-chev")}`;
+  const body = el("div", "docfolder-body");
+  if (node.children.length) {
+    node.children.forEach(child => body.appendChild(docTreeNode(goalId, child, false)));
+  } else {
+    body.innerHTML = promptRow("Nothing here yet", "Add a .md file to this folder on disk, then refresh — it'll show up here.");
+  }
+  const toggle = () => {
+    const isOpen = block.classList.toggle("open");
+    head.setAttribute("aria-expanded", String(isOpen));
+  };
+  head.onclick = toggle;
+  head.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+  };
+  block.appendChild(head);
+  block.appendChild(body);
+  return block;
+}
+
+/* Read + edit a single markdown file. The raw markdown fetched once from
+   GET /api/goal/doc is cached in `raw` (this closure) so Edit can seed a
+   <textarea> without a second round-trip, and Cancel can revert to it
+   without re-fetching. */
 function docBlock(goalId, doc, open) {
   const block = el("div", "docitem" + (open ? " open" : ""));
-  const head = el("button", "doc-head");
+  // A div (not a button) so a real nested <button> (Edit) stays valid HTML —
+  // same reasoning as taskRow's status toggle.
+  const head = el("div", "doc-head");
+  head.tabIndex = 0;
+  head.setAttribute("role", "button");
   head.innerHTML = `${icon("doc", "ic")}<span class="doc-title">${esc(doc.title)}</span>
-    <span class="doc-file">${esc(doc.file)}</span>${icon("chevron", "ic doc-chev")}`;
+    <span class="doc-file">${esc(doc.file)}</span>
+    <button class="icon-btn doc-edit-btn" title="Edit" aria-label="Edit ${esc(doc.file)}">${icon("edit", "ic")}</button>
+    ${icon("chevron", "ic doc-chev")}`;
   const body = el("div", "doc-body");
+  const editBtn = head.querySelector(".doc-edit-btn");
+
   let loaded = false;
+  let raw = null;       // last-known-saved markdown, from the server
+  let editing = false;
+
+  const renderView = () => {
+    body.innerHTML = `<div class="md">${mdToHtml(raw)}</div>`;
+  };
+
+  const renderEdit = () => {
+    body.innerHTML = "";
+    const wrap = el("div", "doc-edit");
+    const ta = el("textarea", "field-input field-textarea doc-textarea");
+    ta.value = raw;
+    ta.rows = 14;
+    const actions = el("div", "doc-edit-actions");
+    const err = el("div", "form-error doc-edit-err");
+    err.style.display = "none";
+    const saveBtn = el("button", "btn btn-primary", "Save");
+    const cancelBtn = el("button", "btn", "Cancel");
+    actions.appendChild(saveBtn);
+    actions.appendChild(cancelBtn);
+    wrap.appendChild(ta);
+    wrap.appendChild(err);
+    wrap.appendChild(actions);
+    body.appendChild(wrap);
+    ta.focus();
+
+    cancelBtn.onclick = () => {
+      // Discard edits — revert to the last-saved content, not the abandoned draft.
+      editing = false;
+      renderView();
+    };
+    saveBtn.onclick = async () => {
+      saveBtn.disabled = true; saveBtn.textContent = "Saving…";
+      err.style.display = "none";
+      try {
+        const d = await apiWrite(
+          `/api/goal/doc?id=${goalId}&file=${encodeURIComponent(doc.file)}`,
+          "PUT", { markdown: ta.value });
+        raw = d.markdown;
+        editing = false;
+        renderView();
+        toast.show("Saved", "success");
+      } catch (e) {
+        // Stay in edit mode — the owner's edits aren't lost on a failed save.
+        saveBtn.disabled = false; saveBtn.textContent = "Save";
+        err.textContent = e.message;
+        err.style.display = "";
+        toast.show(e.message, "error");
+      }
+    };
+  };
+
   const load = async () => {
     if (loaded) return; loaded = true;
     body.innerHTML = `<div class="skeleton" style="height:60px"></div>`;
     try {
       const d = await api(`/api/goal/doc?id=${goalId}&file=${encodeURIComponent(doc.file)}`);
       if (d.error) throw new Error(d.error);
-      body.innerHTML = `<div class="md">${mdToHtml(d.markdown)}</div>`;
+      raw = d.markdown;
+      renderView();
     } catch (e) {
       body.innerHTML = `<div class="doc-err">Couldn’t load ${esc(doc.file)} — ${esc(e.message)}</div>`;
     }
   };
-  head.onclick = () => {
+
+  const toggle = () => {
     const isOpen = block.classList.toggle("open");
     if (isOpen) load();
   };
+  head.onclick = () => toggle();
+  head.onkeydown = (e) => {
+    if (e.target !== head) return; // let the inner Edit button handle its own keys
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+  };
+  editBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (!block.classList.contains("open")) { block.classList.add("open"); }
+    if (!loaded) { load().then(() => { if (raw != null && !editing) { editing = true; renderEdit(); } }); return; }
+    if (raw == null) return; // still loading
+    editing = true;
+    renderEdit();
+  };
+
   block.appendChild(head);
   block.appendChild(body);
   if (open) load();
@@ -1220,6 +1750,34 @@ function statsRow(c) {
     wrap.appendChild(n);
   });
   return wrap;
+}
+
+// "Daily tracking" — Home's card for any active metric-type goal (see
+// q_daily_log_goals in server.py). Reuses the exact .gcard/goalWidget from
+// the Goals grid, with the mini 14-day heatmap strip appended at the
+// bottom — additive, never a fork of the shared card template.
+function homeGoalsSection(goals) {
+  if (!goals || !goals.length) return null;
+  const sec = el("div", "section");
+  sec.innerHTML = `<div class="section-head"><div class="section-title">Daily tracking</div></div>`;
+  const grid = el("div", "goal-grid home-goal-grid");
+  goals.forEach(g => grid.appendChild(homeGoalCard(g)));
+  sec.appendChild(grid);
+  return sec;
+}
+function homeGoalCard(g) {
+  const meta = GOAL_META[g.progress_type] || GOAL_META.milestone;
+  const card = el("button", `gcard ${meta.cls}`);
+  const sub = goalSubtitle(g);
+  card.innerHTML = `
+    <div class="gcard-head">
+      <div class="gtitle">${esc(g.title)}</div>
+      <span class="gtype">${icon(meta.icon, "ic")}${esc(goalTypeLabel(g))}</span>
+    </div>
+    ${sub ? `<div class="gsub">${esc(sub)}</div>` : ""}
+    <div class="gcard-body">${goalWidget(g, false)}${miniHeatmapBlock(g)}</div>`;
+  card.onclick = () => { current = "goals"; renderNav(); VIEWS.goals.openDetail(g.id); };
+  return card;
 }
 
 function tasksColumn(tasks) {

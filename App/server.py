@@ -5,10 +5,11 @@ Brain — a local browser + light editor for the owner's knowledge base (Data/br
 Stack: Python stdlib only (http.server + sqlite3). No dependencies, no build step.
 Reads open the DB READ-ONLY via a `file:...?mode=ro` URI, per-request, so the UI
 always reflects the latest on-disk state even while another process (Edith) writes.
-Writes (currently: task create/update/delete from the UI) go through a small,
-explicit set of endpoints below — never ad-hoc SQL from the frontend — each one
-validated, and each one appended to `activity_log` as `actor='owner'` so the app's
-own edits show up in the same timeline as Edith's.
+Writes (currently: task create/update/delete, and goal-folder doc edits, from
+the UI) go through a small, explicit set of endpoints below — never ad-hoc SQL
+from the frontend — each one validated, and each one appended to `activity_log`
+as `actor='owner'` so the app's own edits show up in the same timeline as
+Edith's.
 
 Run:  python3 server.py   ->   http://127.0.0.1:8765
 
@@ -458,8 +459,97 @@ def goal_progress(conn, goal):
     return prog
 
 
+def q_goal_daily_logs(conn, goal_id):
+    """Full behavioral-log history for one goal (heatmap + last-7-days list both
+    derive from this). Rows are few and cheap (8 small columns, one per day) —
+    no windowing/pagination needed at single-goal, single-user scale."""
+    return rows(conn, """
+        SELECT log_date, gym, ran, distance_km, ate_clean, rest_day, note
+        FROM goal_daily_logs WHERE goal_id=? ORDER BY date(log_date)""", (goal_id,))
+
+
+def q_daily_log_goals(conn):
+    """Goals eligible for the daily-log heatmap + mini-strip on Home. Generalized
+    at the schema level — any active `metric`-type goal qualifies (that's the
+    progress_type this behavioral log extends), not hardcoded to one goal id.
+    Today that's exactly one goal; tomorrow it's whichever metric goals exist."""
+    goals = rows(conn, """
+        SELECT g.id, g.title, g.progress_type, g.status
+        FROM goals g WHERE g.progress_type='metric' AND g.status='active'
+        ORDER BY datetime(g.created_at)""")
+    for g in goals:
+        g["progress"] = goal_progress(conn, g)
+        g["daily_logs"] = q_goal_daily_logs(conn, g["id"])
+    return goals
+
+
+def _doc_title(full, name):
+    """A human title for one markdown file: first ATX heading, else the filename stem."""
+    title = os.path.splitext(name)[0].replace("_", " ").replace("-", " ")
+    try:
+        with open(full, encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if s.startswith("#"):
+                    title = s.lstrip("#").strip() or title
+                    break
+                if s:
+                    break
+    except OSError:
+        pass
+    return title
+
+
+def _walk_goal_docs(folder, rel_prefix="", depth=0, max_depth=8):
+    """Recursively collect the markdown doc tree under `folder` (already resolved
+    + confirmed inside ROOT_DIR by the caller). Returns a list of nodes:
+      {"type": "file", "file": <path relative to the goal folder, "/"-joined>, "title": ...}
+      {"type": "folder", "name": ..., "path": <same>, "children": [...]}
+    Nested subfolders are walked to arbitrary real depth (capped at max_depth as
+    a sanity guard) — this is what makes a folder like "Prep Materials" and its
+    own nested subfolders show up, not just the goal's top-level files. Every
+    real subfolder is surfaced regardless of whether it (yet) contains any
+    `.md` file — a folder created moments ago on disk, still empty, should
+    still show up rather than waiting for content before it's visible.
+    Hidden entries (dotfiles, .DS_Store, ...) are skipped, and symlinked
+    directories aren't followed (loop/escape safety) — everything else, `.md`
+    files are surfaced as leaves and non-.md files are otherwise ignored, same
+    as the original top-level-only behavior."""
+    if depth > max_depth:
+        return []
+    try:
+        names = sorted(os.listdir(folder), key=str.lower)
+    except OSError:
+        return []
+    files, subfolders = [], []
+    for name in names:
+        if name.startswith("."):
+            continue
+        full = os.path.join(folder, name)
+        rel = f"{rel_prefix}{name}"
+        if os.path.isdir(full):
+            if os.path.islink(full):
+                continue
+            children = _walk_goal_docs(full, rel + "/", depth + 1, max_depth)
+            # Surface every real subfolder, even one with no .md docs yet (or
+            # none at all) — a folder the owner just created on disk should be
+            # visible immediately, not hidden until it happens to contain a
+            # markdown file. The frontend renders an empty-state row for one
+            # with no children instead of pruning it here.
+            subfolders.append({"type": "folder", "name": name, "path": rel, "children": children})
+        elif name.lower().endswith(".md") and os.path.isfile(full):
+            files.append({"type": "file", "file": rel, "title": _doc_title(full, name)})
+    # README first at every level — it's that folder's front page — then the
+    # rest of the files alphabetically, then subfolders alphabetically.
+    files.sort(key=lambda d: (0 if d["file"].rsplit("/", 1)[-1].lower().startswith("readme") else 1,
+                               d["file"].lower()))
+    subfolders.sort(key=lambda d: d["name"].lower())
+    return files + subfolders
+
+
 def list_goal_docs(folder_path):
-    """Markdown files inside a goal's on-disk folder, resolved strictly under ROOT_DIR."""
+    """Full markdown doc tree inside a goal's on-disk folder (files AND nested
+    subfolders, arbitrarily deep), resolved strictly under ROOT_DIR."""
     if not folder_path:
         return []
     folder = os.path.realpath(os.path.join(ROOT_DIR, folder_path))
@@ -467,30 +557,7 @@ def list_goal_docs(folder_path):
         return []
     if not os.path.isdir(folder):
         return []
-    out = []
-    for name in sorted(os.listdir(folder)):
-        if not name.lower().endswith(".md"):
-            continue
-        full = os.path.join(folder, name)
-        if not os.path.isfile(full):
-            continue
-        # A human title: first ATX heading, else the filename stem.
-        title = os.path.splitext(name)[0].replace("_", " ").replace("-", " ")
-        try:
-            with open(full, encoding="utf-8") as f:
-                for line in f:
-                    s = line.strip()
-                    if s.startswith("#"):
-                        title = s.lstrip("#").strip() or title
-                        break
-                    if s:
-                        break
-        except OSError:
-            pass
-        out.append({"file": name, "title": title})
-    # README first — it's the goal's front page.
-    out.sort(key=lambda d: (0 if d["file"].lower().startswith("readme") else 1, d["file"].lower()))
-    return out
+    return _walk_goal_docs(folder)
 
 
 def q_goals(conn):
@@ -503,6 +570,11 @@ def q_goals(conn):
                  datetime(g.created_at)""")
     for g in goals:
         g["progress"] = goal_progress(conn, g)
+        # Rides alongside `progress` for the Goals-grid card's mini heatmap strip —
+        # same eligibility rule as everywhere else this behavioral log surfaces
+        # (any `metric`-type goal), not fetched for the other three types.
+        if g["progress_type"] == "metric":
+            g["daily_logs"] = q_goal_daily_logs(conn, g["id"])
     return goals
 
 
@@ -516,6 +588,10 @@ def goal_detail(conn, gid):
         return None
     g = dict(r)
     g["progress"] = goal_progress(conn, g)
+    # Rides alongside every progress_type like habits/tasks do — the frontend
+    # decides eligibility for the heatmap + activity-list surface (today: any
+    # `metric`-type goal), not this query.
+    g["daily_logs"] = q_goal_daily_logs(conn, gid)
     g["tasks"] = rows(conn, f"""
         SELECT {TASK_COLS} FROM tasks t
         LEFT JOIN projects p ON p.id = t.project_id
@@ -548,6 +624,67 @@ def read_goal_doc(conn, gid, file):
         return {"error": str(e)}
 
 
+def _resolve_goal_doc_path(conn, gid, file):
+    """Shared traversal-guard used by both read and write paths: resolve `file`
+    against the goal's own folder and confirm it's a real .md path that can't
+    escape ROOT_DIR. Raises ApiError(...) instead of returning an {"error"}
+    dict — the write path needs a clean 4xx, not a 200 with an error body."""
+    row = conn.execute("SELECT folder_path FROM goals WHERE id=?", (gid,)).fetchone()
+    if not row or not row[0]:
+        raise ApiError(404, "Goal not found or has no folder.")
+    if not file or file.startswith("/") or file.startswith("\\") or ".." in file.replace("\\", "/").split("/"):
+        raise ApiError(400, "Invalid file name.")
+    folder = os.path.realpath(os.path.join(ROOT_DIR, row[0]))
+    if folder != ROOT_DIR and not folder.startswith(ROOT_DIR + os.sep):
+        raise ApiError(400, "Goal folder is outside the workspace.")
+    full = os.path.realpath(os.path.join(folder, file))
+    inside = full == folder or full.startswith(folder + os.sep)
+    if not inside or not full.lower().endswith(".md"):
+        raise ApiError(400, "File must be a .md file inside the goal's folder.")
+    return folder, full
+
+
+def write_goal_doc(conn, gid, file, markdown):
+    """Overwrite the content of an EXISTING markdown file inside a goal's folder.
+    Creating brand-new files is out of scope for this endpoint — the file must
+    already be one `list_goal_docs` would surface. Writes atomically (temp file
+    + os.replace) so a crash mid-write can't corrupt the owner's real doc."""
+    folder, full = _resolve_goal_doc_path(conn, gid, file)
+    if not os.path.isfile(full):
+        raise ApiError(404, "File not found.")
+    if markdown is None:
+        raise ApiError(400, "markdown is required (empty string is fine).")
+    if not isinstance(markdown, str):
+        raise ApiError(400, "markdown must be a string.")
+
+    try:
+        old_size = os.path.getsize(full)
+    except OSError:
+        old_size = None
+
+    tmp_path = full + f".tmp-{os.getpid()}"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(markdown)
+        os.replace(tmp_path, full)
+    except OSError as e:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise ApiError(500, f"Couldn’t write file: {e}")
+
+    new_size = len(markdown.encode("utf-8"))
+    changes = {"bytes": [old_size, new_size]} if old_size is not None else None
+    row = conn.execute("SELECT title FROM goals WHERE id=?", (gid,)).fetchone()
+    goal_title = row[0] if row else None
+    label = f"{file}" + (f" ({goal_title})" if goal_title else "")
+    log_activity(conn, actor="owner", action="goal_doc.update", object_type="goal",
+                 object_id=gid, object_label=label, source="app:ui", changes=changes)
+    return {"file": file, "markdown": markdown}
+
+
 # --- View endpoints (each takes (conn, params)) ----------------------------
 
 def dashboard(conn, params):
@@ -557,6 +694,7 @@ def dashboard(conn, params):
         "open_tasks": q_open_tasks(conn),
         "recent_journal": q_recent_journal(conn),
         "upcoming_meetings": q_upcoming_meetings(conn),
+        "daily_log_goals": q_daily_log_goals(conn),
     }
 
 
@@ -648,6 +786,8 @@ WRITE_ROUTES = {
     ("POST",   "/api/tasks"): lambda conn, params, body: create_task(conn, body),
     ("PATCH",  "/api/tasks"): lambda conn, params, body: patch_task(conn, _id_param(params), body),
     ("DELETE", "/api/tasks"): lambda conn, params, body: delete_task(conn, _id_param(params)),
+    ("PUT",    "/api/goal/doc"): lambda conn, params, body: write_goal_doc(
+        conn, _id_param(params), (params.get("file") or [""])[0], body.get("markdown")),
 }
 
 
@@ -751,6 +891,9 @@ class Handler(BaseHTTPRequestHandler):
         self._handle_write()
 
     def do_PATCH(self):
+        self._handle_write()
+
+    def do_PUT(self):
         self._handle_write()
 
     def do_DELETE(self):

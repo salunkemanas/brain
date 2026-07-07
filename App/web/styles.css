@@ -43,6 +43,11 @@
   --shadow-card: 0 1px 2px rgba(16,24,40,.04);
   --shadow-pop:  0 16px 48px -12px rgba(16,24,40,.24), 0 2px 8px rgba(16,24,40,.08);
 
+  /* Strava's own orange — one accent regardless of theme, tuned per-theme below
+     for contrast. Deliberately outside the g-accent system: this chart speaks
+     a borrowed, universally-recognized running-app color, not the goal-type hue. */
+  --mileage-orange: #fc5200;
+
   --font-sans: "Inter", "Inter var", -apple-system, BlinkMacSystemFont, "SF Pro Text",
                ui-sans-serif, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
@@ -76,6 +81,7 @@
     --separator:     #1a1c1e;
     --shadow-card:   none;
     --shadow-pop:    0 20px 56px -16px rgba(0,0,0,.7), 0 2px 10px rgba(0,0,0,.5);
+    --mileage-orange: #ff6a2e;
   }
 }
 
@@ -520,6 +526,18 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
   --g-soft: color-mix(in srgb, var(--g-accent) 13%, transparent);
 }
 
+/* GitHub-contribution-graph model: one accent, signal-strength only — cells
+   stay invisible until a day has real signal, then step through 4 green
+   levels. No color for "nothing happened": a quiet day and a not-yet-logged
+   day read as the same shade of nothing, by design (see gd-daily below). */
+:root {
+  --gh-0: var(--surface-active);
+  --gh-1: color-mix(in srgb, var(--green-9) 30%, var(--surface-active));
+  --gh-2: color-mix(in srgb, var(--green-9) 58%, var(--surface-active));
+  --gh-3: color-mix(in srgb, var(--green-9) 82%, var(--surface-active));
+  --gh-4: var(--green-11);
+}
+
 .goal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
 
 .gcard {
@@ -686,6 +704,65 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .gd-prose { font-size: 13.5px; line-height: 1.6; color: var(--muted); max-width: 72ch; }
 .gd-metrics .metric:first-child { margin-top: 0; }
 
+/* ---- Metrics tab — two-column deep-dive (Activity feed + mileage chart),
+   with the existing target-metric bars / habit rings kept as a "vitals" strip
+   above it. The strip gets its own hairline separator so the read is clearly
+   top-down: quick numbers first, richer history/trend below. ---- */
+.gd-metrics-top { padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--separator); }
+.gd-metrics-cols { display: grid; grid-template-columns: 1fr 280px; gap: 20px; align-items: start; }
+.gd-metrics-activity, .gd-metrics-chart { min-width: 0; }
+.gd-metrics-activity-scroll { max-height: 420px; overflow-y: auto; }
+@media (max-width: 860px) {
+  .gd-metrics-cols { grid-template-columns: 1fr; }
+  .gd-metrics-activity-scroll { max-height: 280px; }
+}
+
+/* Strava-style weekly mileage card — one line, orange throughout (see the
+   --mileage-orange token), sparse gridlines only where a month begins, hollow
+   points except a solid/glowing current (still-counting) week. */
+.stravacard { border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--surface); padding: 18px 20px 16px; box-shadow: var(--shadow-card); }
+.stravacard-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); margin-bottom: 2px; }
+.stravacard-head { font-size: 15px; font-weight: 700; letter-spacing: .01em; color: var(--foreground); }
+.stravacard-stats { display: flex; margin: 12px 0 2px; }
+.stravacard-stat { flex: 1; padding: 0 16px; position: relative; }
+.stravacard-stat:first-child { padding-left: 0; }
+.stravacard-stat + .stravacard-stat::before { content: ""; position: absolute; left: 0; top: 1px; bottom: 1px; width: 1px; background: var(--separator); }
+.stravacard-stat .k { display: block; font-size: 10.5px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); margin-bottom: 4px; }
+.stravacard-stat .v { display: block; font-size: 19px; font-weight: 650; letter-spacing: -.015em; color: var(--foreground); font-variant-numeric: tabular-nums; }
+.stravacard-section { font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin: 18px 0 6px; }
+.stravacard-plot { position: relative; }
+.stravacard-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.stravacard-xlabels { position: relative; height: 15px; margin-top: 2px; }
+.stravacard-xlabels span { position: absolute; transform: translateX(-50%); font-size: 10.5px; font-weight: 650; letter-spacing: .03em; color: var(--faint); white-space: nowrap; }
+.stravacard-xlabels span:first-child { transform: none; }
+
+/* Hover state for the mileage chart's per-week points: a transient replay of
+   the current-week point's own solid+glow treatment (opacity only — the halo
+   never changes size, just fades in), plus a small scale-up on the dot itself
+   (transform, not r, so it stays off the animate-layout blacklist). */
+.mg-hit { cursor: pointer; }
+.mg-halo { opacity: 0; transition: opacity var(--dur) var(--ease); }
+.mg-halo.on { opacity: .28; }
+.mg-dot { transition: transform var(--dur) var(--ease); transform-box: fill-box; transform-origin: 50% 50%; }
+.mg-dot.on { transform: scale(1.5); }
+
+/* Chart tooltip — same floating-surface language as .peek/the palette
+   (hairline border, --shadow-pop), sized down to a one-line stat chip that
+   echoes .stravacard-stat's k/v framing ("Jul 5 – Jul 11 · 5.5 km"). Position
+   (left/top) is set once per hover, not transitioned — only opacity animates. */
+.chart-tip {
+  position: absolute; top: 0; left: 0; z-index: 5; pointer-events: none;
+  display: flex; align-items: baseline; gap: 5px; white-space: nowrap;
+  padding: 5px 9px; border-radius: var(--r-md);
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-pop);
+  font-size: 11.5px; font-weight: 600;
+  opacity: 0; transition: opacity var(--dur) var(--ease);
+}
+.chart-tip.show { opacity: 1; }
+.chart-tip-range { color: var(--faint); letter-spacing: .01em; }
+.chart-tip-dot { color: var(--faint); }
+.chart-tip-val { color: var(--foreground); font-weight: 700; font-variant-numeric: tabular-nums; }
+
 /* detail milestone checklist */
 .gd-checklist { display: flex; flex-direction: column; gap: 2px; }
 .li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13px; color: var(--foreground); }
@@ -718,6 +795,68 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .gd-link-sub { font-size: 11.5px; color: var(--faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gd-link-chev { width: 15px; height: 15px; color: var(--faint); flex: none; }
 
+/* ---- Daily-log heatmap + last-7-days activity list -------------------
+   General capability on any `metric`-type goal's Overview section (and, in
+   miniature, its Home card) — not special-cased to one goal. Same .gh-cell
+   token drives both the full-year card and the compact strip, so the two
+   views read as one visual language. ---------------------------------- */
+.gd-daily-head, .gh-mini-label {
+  font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase;
+  color: var(--faint); margin-bottom: 8px;
+}
+.gh-cell { width: 11px; height: 11px; border-radius: 3px; background: var(--gh-0); flex: none; }
+.gh-cell[data-lvl="1"] { background: var(--gh-1); }
+.gh-cell[data-lvl="2"] { background: var(--gh-2); }
+.gh-cell[data-lvl="3"] { background: var(--gh-3); }
+.gh-cell[data-lvl="4"] { background: var(--gh-4); }
+
+.gh-strip { display: flex; gap: 3px; }
+
+.ghcard {
+  border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--surface);
+  padding: 16px 18px 14px; box-shadow: var(--shadow-card);
+}
+.ghcard-head { margin-bottom: 14px; }
+.ghcard-title { font-size: 13px; font-weight: 600; letter-spacing: -.01em; color: var(--foreground); }
+.gh-scroll { overflow-x: auto; padding-bottom: 2px; }
+.gh-months { display: grid; grid-auto-flow: column; grid-auto-columns: 11px; gap: 3px; margin: 0 0 4px 36px; font-size: 11px; color: var(--faint); }
+.gh-months span { white-space: nowrap; }
+.gh-body { display: flex; gap: 8px; width: max-content; }
+.gh-daylabels { width: 28px; display: grid; grid-template-rows: repeat(7, 11px); gap: 3px; flex: none; padding-top: 1px; }
+.gh-daylabels span { font-size: 10px; line-height: 11px; height: 11px; color: var(--faint); }
+.gh-weeks { display: flex; gap: 3px; }
+.gh-week { display: flex; flex-direction: column; gap: 3px; flex: none; }
+.ghcard-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 13px; flex-wrap: wrap; }
+.gh-help { font-size: 11.5px; color: var(--faint); max-width: 46ch; }
+.gh-legend { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--faint); flex: none; }
+
+/* Overview's two daily-tracking blocks stack via .gd-overview > * + * above. */
+.gd-daily-list { display: flex; flex-direction: column; }
+
+/* Last-7-days activity list — one row per day, most recent first. Reuses
+   .gh-cell so its color language matches the heatmap it sits below. */
+.act7-list {
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface); box-shadow: var(--shadow-card);
+  padding: 2px 14px;
+}
+.act7-row {
+  display: flex; align-items: center; gap: 11px;
+  padding: 8px 0; border-top: 1px solid var(--separator); font-size: 12.5px;
+}
+.act7-row:first-child { border-top: none; }
+.act7-date { flex: none; width: 76px; color: var(--faint); font-variant-numeric: tabular-nums; font-weight: 500; }
+.act7-text { color: var(--foreground); font-weight: 450; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act7-text.muted { color: var(--faint); font-weight: 400; font-style: italic; }
+
+/* ---- Home: daily-tracking goal card -----------------------------------
+   Reuses the exact .gcard/.gt-* goal card from the Goals grid, with the
+   mini heatmap strip appended at the bottom — additive, never a fork. */
+.home-goal-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 400px)); }
+.gh-mini { margin-top: 13px; }
+.gh-mini-label { margin-bottom: 6px; }
+.gh-mini-empty { font-size: 11px; color: var(--faint); margin-top: 7px; }
+
 /* ---- Folder docs (accordion) + rendered markdown ---- */
 .gd-docs { display: flex; flex-direction: column; gap: 8px; }
 .docitem { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
@@ -729,12 +868,36 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .doc-head:hover { background: var(--surface-hover); }
 .doc-head > .ic { width: 15px; height: 15px; color: var(--g-accent); flex: none; }
 .doc-title { font-size: 12.5px; font-weight: 600; color: var(--foreground); }
-.doc-file { font-size: 11px; color: var(--faint); font-family: var(--font-mono); }
-.doc-chev { width: 15px; height: 15px; color: var(--faint); flex: none; margin-left: auto; transition: transform var(--dur) var(--ease); }
+.doc-file { font-size: 11px; color: var(--faint); font-family: var(--font-mono); margin-right: auto; }
+.doc-edit-btn { flex: none; }
+.doc-chev { width: 15px; height: 15px; color: var(--faint); flex: none; transition: transform var(--dur) var(--ease); }
 .docitem.open .doc-chev { transform: rotate(90deg); }
 .doc-body { display: none; padding: 4px 18px 16px; }
 .docitem.open .doc-body { display: block; }
 .doc-err { font-size: 12.5px; color: var(--red-11); padding: 8px 0; }
+
+/* ---- Folder docs: nested subfolders (collapsible, arbitrary depth) ---- */
+.docfolder { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
+.docfolder-head {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; font-family: inherit;
+  padding: 10px 12px; background: var(--bg-subtle); border: none; cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+.docfolder-head:hover { background: var(--surface-hover); }
+.docfolder-head > .ic:not(.doc-chev) { width: 15px; height: 15px; color: var(--g-accent); flex: none; }
+.docfolder-count { font-size: 11px; color: var(--faint); font-family: var(--font-mono); margin-right: auto; }
+.docfolder.open > .docfolder-head .doc-chev { transform: rotate(90deg); }
+.docfolder-body {
+  display: none; flex-direction: column; gap: 8px;
+  padding: 10px 10px 10px 20px; border-top: 1px solid var(--separator);
+}
+.docfolder.open > .docfolder-body { display: flex; }
+
+/* ---- Folder docs: edit mode ---- */
+.doc-edit { display: flex; flex-direction: column; gap: 8px; }
+.doc-textarea { width: 100%; min-height: 220px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; }
+.doc-edit-actions { display: flex; align-items: center; gap: 8px; }
+.doc-edit-err { margin: 0; }
 
 .md { font-size: 13.5px; line-height: 1.62; color: var(--muted); max-width: 74ch; }
 .md > :first-child { margin-top: 4px; }
