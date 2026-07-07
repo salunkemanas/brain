@@ -68,13 +68,44 @@ function renderNav() {
   nav.innerHTML = `<div class="nav-label">Workspace</div>`;
   NAV.forEach(item => {
     const b = el("button", "nav-item");
-    b.innerHTML = `${icon(item.icon)}<span>${esc(item.label)}</span>` +
+    b.innerHTML = `${icon(item.icon)}<span class="nav-item-label">${esc(item.label)}</span>` +
       (item.ready ? "" : `<span class="soon">Soon</span>`);
+    // Native title tooltip — the collapsed rail's only visible content is the
+    // icon, so this is the discoverability affordance (the label span is
+    // still in the DOM for screen readers regardless of collapse state).
+    b.title = item.ready ? item.label : "Coming in a later increment";
     if (item.id === current) b.setAttribute("aria-current", "page");
-    if (!item.ready) { b.disabled = true; b.title = "Coming in a later increment"; }
+    if (!item.ready) b.disabled = true;
     else b.onclick = () => go(item.id);
     nav.appendChild(b);
   });
+}
+
+/* ---- Root sidebar collapse --------------------------------------------
+   State lives on the persistent .app shell element (never re-rendered by
+   go()), so it automatically survives client-side navigation between Home
+   and a goal's detail page — no per-view sync needed. Only a hard reload
+   requires re-reading the flag, from localStorage — same persistence
+   mechanism as the nav-navigation mockup's resizable rail width. */
+const SIDEBAR_COLLAPSE_KEY = "brain.sidebarCollapsed";
+// Separate key for the in-goal-detail rail (VIEWS.goals.paintSplit below) —
+// independent of the root sidebar so either can be collapsed on its own.
+const GOAL_RAIL_COLLAPSE_KEY = "brain.goalRailCollapsed";
+function initSidebarCollapse() {
+  const app = $(".app");
+  const btn = $("#sidebar-toggle");
+  const setCollapsed = (collapsed) => {
+    app.classList.toggle("nav-collapsed", collapsed);
+    btn.setAttribute("aria-expanded", String(!collapsed));
+    btn.title = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    btn.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+  };
+  setCollapsed(localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1");
+  btn.onclick = () => {
+    const collapsed = !app.classList.contains("nav-collapsed");
+    setCollapsed(collapsed);
+    localStorage.setItem(SIDEBAR_COLLAPSE_KEY, collapsed ? "1" : "0");
+  };
 }
 
 function go(id) {
@@ -82,6 +113,11 @@ function go(id) {
   if (!item || !item.ready) return;
   current = id;
   renderNav();
+  // Leaving whatever was on screen — if it was a goal detail with its own
+  // rail collapsed, that no longer applies to .main's width once we're not
+  // rendering that rail at all. paintSplit re-adds this immediately if the
+  // destination is (still) a goal detail with a collapsed rail.
+  $(".app").classList.remove("goal-rail-collapsed");
   if (VIEWS[id].onNav) VIEWS[id].onNav();
   VIEWS[id].render($("#view"));
 }
@@ -629,6 +665,7 @@ VIEWS.goals = {
   },
   back() {
     this.mode = "grid"; this.detailId = null;
+    $(".app").classList.remove("goal-rail-collapsed"); // leaving the rail behind — see go()
     this.render($("#view"));
   },
 
@@ -667,18 +704,56 @@ VIEWS.goals = {
   paintSplit(g, meta, sections) {
     const wrap = el("div", `goal-split ${meta.cls}`);
     const rail = el("div", "g-rail");
-    rail.setAttribute("role", "tablist");
-    rail.setAttribute("aria-label", "Goal sections");
+    const tablist = el("div", "g-rail-tablist");
+    tablist.setAttribute("role", "tablist");
+    tablist.setAttribute("aria-label", "Goal sections");
     const pane = el("div", "g-pane");
+
+    // Independent of the root sidebar's collapse (own localStorage key) —
+    // rebuilt fresh every paintSplit call (this whole pane is, unlike the
+    // root shell), so the saved state is re-applied each render rather than
+    // wired once at boot.
+    const railToggle = el("button", "sidebar-toggle");
+    railToggle.innerHTML = icon("sidebar");
+    const setRailCollapsed = (collapsed) => {
+      wrap.classList.toggle("rail-collapsed", collapsed);
+      // .goal-split's own 1fr track already reflows correctly on its own —
+      // but .main (the shell element wrapping this whole view) has its own
+      // outer width cap that only knows about the root sidebar by default.
+      // Bubble this rail's state up to .app too, so .main's cap can react
+      // to *either* nav being collapsed (see styles.css's .main rule).
+      $(".app").classList.toggle("goal-rail-collapsed", collapsed);
+      railToggle.setAttribute("aria-expanded", String(!collapsed));
+      const label = collapsed ? "Expand section list" : "Collapse section list";
+      railToggle.title = label;
+      railToggle.setAttribute("aria-label", label);
+    };
+    setRailCollapsed(localStorage.getItem(GOAL_RAIL_COLLAPSE_KEY) === "1");
+    railToggle.onclick = () => {
+      const collapsed = !wrap.classList.contains("rail-collapsed");
+      setRailCollapsed(collapsed);
+      localStorage.setItem(GOAL_RAIL_COLLAPSE_KEY, collapsed ? "1" : "0");
+    };
+    rail.appendChild(railToggle);
+    rail.appendChild(tablist);
 
     const paintPane = () => {
       const active = sections.find(s => s.key === this.section) || sections[0];
-      pane.innerHTML = `<div class="g-pane-head">${icon(active.icon, "ic")}<span>${esc(active.label)}</span></div>
-        <div class="g-pane-body" role="tabpanel"></div>`;
-      const body = pane.querySelector(".g-pane-body");
-      if (active.node) body.appendChild(active.node);
-      else body.innerHTML = active.body || "";
-      [...rail.children].forEach(b => {
+      // Sections can either hand back static content (node/body, the common
+      // case) or fully own their pane via mount() — the folder browser needs
+      // the latter so its breadcrumb head can repaint itself in place as the
+      // owner navigates, without re-running the tablist's own paint cycle.
+      if (active.mount) {
+        pane.innerHTML = "";
+        active.mount(pane);
+      } else {
+        pane.innerHTML = `<div class="g-pane-head">${icon(active.icon, "ic")}<span>${esc(active.label)}</span></div>
+          <div class="g-pane-body" role="tabpanel"></div>`;
+        const body = pane.querySelector(".g-pane-body");
+        if (active.node) body.appendChild(active.node);
+        else body.innerHTML = active.body || "";
+      }
+      [...tablist.children].forEach(b => {
         const sel = b.dataset.key === active.key;
         b.classList.toggle("sel", sel);
         b.setAttribute("aria-selected", String(sel));
@@ -690,17 +765,21 @@ VIEWS.goals = {
       const b = el("button", "g-rail-item");
       b.dataset.key = s.key;
       b.setAttribute("role", "tab");
-      b.innerHTML = `${icon(s.icon, "ic")}<span>${esc(s.label)}</span>` +
+      // Native tooltip carries the count too — the collapsed rail hides the
+      // count badge (no room at 56px), same discoverability pattern as the
+      // root nav's collapsed icons.
+      b.title = s.count ? `${s.label} · ${s.count}` : s.label;
+      b.innerHTML = `${icon(s.icon, "ic")}<span class="g-rail-item-label">${esc(s.label)}</span>` +
         (s.count ? `<span class="g-rail-ct">${s.count}</span>` : "");
       b.onclick = () => { this.section = s.key; paintPane(); };
-      rail.appendChild(b);
+      tablist.appendChild(b);
     });
 
     // Roving-tabindex arrow-key navigation (WAI-ARIA tablist pattern).
-    rail.onkeydown = (e) => {
+    tablist.onkeydown = (e) => {
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       e.preventDefault();
-      const items = [...rail.children];
+      const items = [...tablist.children];
       const i = items.findIndex(b => b.dataset.key === this.section);
       let next;
       if (e.key === "ArrowDown") next = items[(i + 1) % items.length];
@@ -963,9 +1042,8 @@ function buildGoalSections(g) {
   }
 
   if (g.docs && g.docs.length) {
-    const wrap = el("div", "gd-docs");
-    g.docs.forEach((node, i) => wrap.appendChild(docTreeNode(g.id, node, i === 0)));
-    sections.push({ key: "folder", label: "Folder", icon: "folder", count: countDocFiles(g.docs), node: wrap });
+    const browser = buildFolderBrowser(g.id, g.docs);
+    sections.push({ key: "folder", label: "Folder", icon: "folder", count: countDocFiles(g.docs), mount: browser.mount });
   }
 
   return sections;
@@ -1386,56 +1464,101 @@ function miniHeatmapBlock(g) {
   </div>`;
 }
 
-/* ---- Folder docs: tiny zero-dep markdown → HTML ------------------------
+/* ---- Folder docs: breadcrumb drill-down browser + tiny zero-dep
+   markdown → HTML renderer -------------------------------------------------
    `g.docs` is a tree (server.py's list_goal_docs walks the goal's on-disk
    folder to arbitrary depth): each node is {type:"file", file, title} or
    {type:"folder", name, path, children}. `file`/`path` are "/"-joined paths
    relative to the goal's folder (e.g. "Prep Materials/Notes/Product Design.md"),
-   which the existing GET/PUT /api/goal/doc?file= endpoints already accept as-is
-   — only the listing needed to learn to recurse; read/write already did.
-   docTreeNode dispatches each node to a file leaf (docBlock, unchanged) or a
-   folder branch (folderBlock, collapsible, indenting its own children the
-   same way one level deeper). Only the very first top-level file auto-opens
-   (matching the old flat-list behavior of showing the README immediately) —
-   nested folders start collapsed so opening one never fires a hidden fetch.
-   A folder shows up as soon as it exists on disk, even before it has any
-   .md content — expanding an empty one shows a prompt instead of nothing,
-   rather than the folder itself being hidden until it's populated. */
+   which the existing GET/PUT /api/goal/doc?file= endpoints already accept as-is.
+
+   buildFolderBrowser renders one level of the tree at a time — a Finder-style
+   drill-down, not an ever-expanding accordion: folder rows navigate *into*
+   the folder (breadcrumb grows) instead of unfolding their children inline.
+   File rows still render via the unchanged docBlock (inline expand + Edit —
+   editing a file is a leaf action, not a navigation). The current path lives
+   in this closure, so it survives switching to another rail tab and back for
+   as long as this goal detail stays open; a fresh paintDetail (goal switch /
+   Refresh) rebuilds the browser fresh at the root. A folder shows up as soon
+   as it exists on disk, even before it has any .md content — stepping into
+   an empty one shows a prompt instead of nothing, rather than the folder
+   itself being hidden until it's populated. */
 function countDocFiles(nodes) {
   let n = 0;
   for (const node of nodes || []) n += node.type === "folder" ? countDocFiles(node.children) : 1;
   return n;
 }
-function docTreeNode(goalId, node, openFirst) {
-  return node.type === "folder" ? folderBlock(goalId, node) : docBlock(goalId, node, !!openFirst);
-}
-function folderBlock(goalId, node) {
-  const block = el("div", "docfolder");
-  const head = el("div", "docfolder-head");
-  head.tabIndex = 0;
-  head.setAttribute("role", "button");
-  head.setAttribute("aria-expanded", "false");
-  const count = countDocFiles(node.children);
-  head.innerHTML = `${icon("folder", "ic")}<span class="doc-title">${esc(node.name)}</span>
-    <span class="docfolder-count">${count ? `${count} file${count === 1 ? "" : "s"}` : "Empty"}</span>
-    ${icon("chevron", "ic doc-chev")}`;
-  const body = el("div", "docfolder-body");
-  if (node.children.length) {
-    node.children.forEach(child => body.appendChild(docTreeNode(goalId, child, false)));
-  } else {
-    body.innerHTML = promptRow("Nothing here yet", "Add a .md file to this folder on disk, then refresh — it'll show up here.");
+function buildFolderBrowser(goalId, docs) {
+  let path = [];   // folder names from root, in navigation order
+  let paneEl = null;
+
+  // Resolve the current path against the (possibly stale, if the tree
+  // changed underneath) tree — falls back to root rather than throwing.
+  function levelAt(p) {
+    let level = docs;
+    for (const name of p) {
+      const found = level.find(n => n.type === "folder" && n.name === name);
+      if (!found) return docs;
+      level = found.children;
+    }
+    return level;
   }
-  const toggle = () => {
-    const isOpen = block.classList.toggle("open");
-    head.setAttribute("aria-expanded", String(isOpen));
-  };
-  head.onclick = toggle;
-  head.onkeydown = (e) => {
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
-  };
-  block.appendChild(head);
-  block.appendChild(body);
-  return block;
+  function go(next) { path = next; render(); }
+
+  function crumbs() {
+    const head = el("div", "g-pane-head folder-crumbs");
+    const atRoot = path.length === 0;
+    const home = el(atRoot ? "span" : "button", "crumb crumb-home" + (atRoot ? " is-current" : ""));
+    home.innerHTML = `${icon("home", "ic")}<span>Root</span>`;
+    if (atRoot) home.setAttribute("aria-current", "page");
+    else home.onclick = () => go([]);
+    head.appendChild(home);
+    path.forEach((name, i) => {
+      head.appendChild(el("span", "crumb-sep", "/"));
+      const isLast = i === path.length - 1;
+      const seg = el(isLast ? "span" : "button", "crumb" + (isLast ? " is-current" : ""), esc(name));
+      if (isLast) seg.setAttribute("aria-current", "page");
+      else seg.onclick = () => go(path.slice(0, i + 1));
+      head.appendChild(seg);
+    });
+    return head;
+  }
+
+  // Folder rows navigate (no inline expand, no Edit — only files are
+  // editable); file rows are the existing, unchanged docBlock.
+  function row(node) {
+    if (node.type !== "folder") return docBlock(goalId, node, false);
+    const r = el("div", "folder-row");
+    r.tabIndex = 0;
+    r.setAttribute("role", "button");
+    const count = countDocFiles(node.children);
+    r.innerHTML = `${icon("folder", "ic")}<span class="doc-title">${esc(node.name)}</span>
+      <span class="docfolder-count">${count ? `${count} file${count === 1 ? "" : "s"}` : "Empty"}</span>
+      ${icon("chevron", "ic doc-chev")}`;
+    const enter = () => go([...path, node.name]);
+    r.onclick = enter;
+    r.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); enter(); } };
+    return r;
+  }
+
+  function render() {
+    if (!paneEl) return;
+    paneEl.innerHTML = "";
+    paneEl.appendChild(crumbs());
+    const body = el("div", "g-pane-body");
+    body.setAttribute("role", "tabpanel");
+    const items = levelAt(path);
+    if (!items.length) {
+      body.innerHTML = promptRow("Nothing here yet", "Add a .md file to this folder on disk, then refresh — it'll show up here.");
+    } else {
+      const list = el("div", "gd-docs");
+      items.forEach(n => list.appendChild(row(n)));
+      body.appendChild(list);
+    }
+    paneEl.appendChild(body);
+  }
+
+  return { mount(pane) { paneEl = pane; render(); } };
 }
 
 /* Read + edit a single markdown file. The raw markdown fetched once from
@@ -2229,6 +2352,7 @@ document.addEventListener("keydown", e => {
 window.addEventListener("focus", () => { if (!palette.isOpen() && !peek.isOpen() && VIEWS[current]) VIEWS[current].render($("#view")); });
 
 renderNav();
+initSidebarCollapse();
 palette.init();
 peek.init();
 taskForm.init();

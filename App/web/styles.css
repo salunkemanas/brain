@@ -99,20 +99,41 @@ body {
 :focus:not(:focus-visible) { outline: none; }
 
 /* ============================ App shell ================================= */
-.app { display: grid; grid-template-columns: 224px 1fr; min-height: 100vh; }
+/* Collapsing the root sidebar is a discrete, rare, user-initiated state
+   change — not a hover/continuous interaction — so transitioning the grid
+   track itself is a deliberate, scoped exception to "animate only
+   transform/opacity" (see motion discipline below). Kept local to this one
+   rule; this is not a license to animate width/layout elsewhere. */
+.app { display: grid; grid-template-columns: 224px 1fr; min-height: 100vh; transition: grid-template-columns 160ms var(--ease); }
+.app.nav-collapsed { grid-template-columns: 56px 1fr; }
 
 .sidebar {
   position: sticky; top: 0; align-self: start; height: 100vh;
   display: flex; flex-direction: column; gap: 2px;
   padding: 14px 10px; background: var(--bg-subtle);
   border-right: 1px solid var(--separator);
+  overflow: hidden;
 }
+/* Bare icon, no button chrome at rest — a soft hover/focus tint is the only
+   affordance, same language as .icon-btn elsewhere (peek header actions). */
+.sidebar-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: var(--r-sm); flex: none;
+  border: none; background: none; color: var(--muted);
+  cursor: pointer; margin: 2px 0 10px 2px;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.sidebar-toggle:hover { background: var(--surface-hover); color: var(--foreground); }
+.sidebar-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.sidebar-toggle .ic { width: 16px; height: 16px; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 12px; }
 .brand-mark {
   width: 22px; height: 22px; border-radius: 6px; flex: none;
   background: linear-gradient(150deg, var(--accent-9), #8b93f0);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.22);
 }
+.brand-text { white-space: nowrap; overflow: hidden; opacity: 1; transition: opacity 100ms var(--ease); }
+.app.nav-collapsed .brand-text { opacity: 0; max-width: 0; }
 .brand-name { font-weight: 600; font-size: 13.5px; letter-spacing: -.01em; }
 .brand-sub  { font-size: 11px; color: var(--faint); margin-top: 1px; }
 
@@ -132,11 +153,19 @@ body {
 .nav-item[disabled] { color: var(--faint); }
 .nav-item[disabled]:hover { background: none; color: var(--faint); }
 .nav-item .ic { width: 16px; height: 16px; flex: none; opacity: .95; }
+.nav-item-label { white-space: nowrap; overflow: hidden; opacity: 1; transition: opacity 100ms var(--ease); }
 .nav-item .soon {
   margin-left: auto; font-size: 10px; font-weight: 550;
   color: var(--faint); background: var(--surface-active);
   padding: 1px 6px; border-radius: 999px;
 }
+/* Collapsed: icon-only rail. Labels/section-header/footer text have nowhere
+   to sit at 56px, so they fade (labels) or hide outright (text-only rows)
+   rather than wrap or overflow. */
+.app.nav-collapsed .nav-item-label { opacity: 0; max-width: 0; }
+.app.nav-collapsed .nav-item .soon { display: none; }
+.app.nav-collapsed .nav-label { display: none; }
+.app.nav-collapsed .sidebar-foot { display: none; }
 .sidebar-foot { margin-top: auto; padding: 8px; }
 .kbd-hint { font-size: 11.5px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 kbd {
@@ -146,7 +175,28 @@ kbd {
 }
 
 /* ============================ Main =================================== */
-.main { min-width: 0; padding: 22px 32px 64px; max-width: 1160px; }
+/* 1160px is a deliberate comfortable-reading cap for the default (sidebar
+   expanded) width — untouched. A fixed replacement cap for the collapsed
+   state doesn't generalize across viewports (it was tuned to one test
+   window), so instead: when the sidebar is collapsed, drop the cap and let
+   .main genuinely fill its grid track, whatever that track's width actually
+   is. The "doesn't this look sparse at full width" problem this raises is
+   solved at the component level, not by capping the container: .goal-grid
+   below now grows into more columns via auto-fit/minmax instead of
+   stretching two fixed columns. .stats (4 named tiles, not a repeating
+   collection — more width just means comfier tiles) and the milestone
+   .chain were checked at the owner's actual collapsed width and hold up
+   fine unchanged. Same deliberate, scoped motion exception as .app's
+   grid-template-columns above — kept in sync with it.
+
+   .main doesn't only free up when the ROOT sidebar collapses — a goal
+   detail's own in-goal rail (.goal-split) can free up interior space too,
+   and that state lives deep inside #view, not on .app. .goal-rail-collapsed
+   is bubbled up to .app by paintSplit (app.js) precisely so this rule can
+   OR the two together — .main's cap needs to reflect total available
+   space, not just one specific toggle. */
+.main { min-width: 0; padding: 22px 32px 64px; max-width: 1160px; transition: max-width 160ms var(--ease); }
+.app.nav-collapsed .main, .app.goal-rail-collapsed .main { max-width: 100%; }
 
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
 .eyebrow { font-size: 12px; font-weight: 550; color: var(--primary-text); }
@@ -538,7 +588,12 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
   --gh-4: var(--green-11);
 }
 
-.goal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
+/* auto-fit (not auto-fill): with few cards in a status group, the real cards
+   stretch to use freed width themselves instead of leaving empty phantom
+   columns — same principle as .home-goal-grid below, sized up for this
+   view's richer card (milestone chain / metric gauges need more room than
+   the compact home dashboard card does). */
+.goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 12px; margin-bottom: 8px; }
 
 .gcard {
   position: relative; overflow: hidden; text-align: left; font-family: inherit;
@@ -668,16 +723,22 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .chip.gs-abandoned { background: var(--surface-active); color: var(--faint); }
 
 /* Two-pane shell: fixed-width rail + fluid content pane, one hairline card. */
+/* Same deliberate, scoped grid-track transition exception as .app above —
+   independent toggle, independent localStorage key, same reasoning. */
 .goal-split {
   display: grid; grid-template-columns: 208px 1fr; align-items: stretch;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-xl); box-shadow: var(--shadow-card); overflow: hidden;
   min-height: 380px;
+  transition: grid-template-columns 160ms var(--ease);
 }
+.goal-split.rail-collapsed { grid-template-columns: 56px 1fr; }
 .g-rail {
   border-right: 1px solid var(--separator); background: var(--bg-subtle);
   padding: 10px; display: flex; flex-direction: column; gap: 1px;
+  overflow: hidden;
 }
+.g-rail-tablist { display: flex; flex-direction: column; gap: 1px; }
 .g-rail-item {
   display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font-family: inherit;
   background: none; border: none; border-radius: var(--r-md); padding: 7px 9px;
@@ -689,9 +750,15 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .g-rail-item.sel { background: var(--g-soft); color: var(--foreground); font-weight: 560; }
 .g-rail-item.sel .ic { color: var(--g-accent); }
 .g-rail-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.g-rail-item-label { white-space: nowrap; overflow: hidden; opacity: 1; transition: opacity 100ms var(--ease); }
 .g-rail-ct { margin-left: auto; font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .g-rail-item.sel .g-rail-ct { color: var(--g-accent); }
+.goal-split.rail-collapsed .g-rail-item-label { opacity: 0; max-width: 0; }
+.goal-split.rail-collapsed .g-rail-ct { display: none; }
 
+/* .g-pane has no max-width of its own, so it already fills whatever the
+   grid track hands it — collapsing the rail (or the root sidebar) grows it
+   for free, no separate cap to chase here (see .main above). */
 .g-pane { padding: 18px 22px 22px; min-width: 0; overflow: auto; }
 .g-pane-head {
   display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600;
@@ -876,22 +943,39 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 .docitem.open .doc-body { display: block; }
 .doc-err { font-size: 12.5px; color: var(--red-11); padding: 8px 0; }
 
-/* ---- Folder docs: nested subfolders (collapsible, arbitrary depth) ---- */
-.docfolder { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
-.docfolder-head {
+/* ---- Folder docs: breadcrumb drill-down header (replaces the flat
+   "FOLDER" caption for this one rail section only — every other section
+   keeps the plain icon+label .g-pane-head). Same caption slot, reset to
+   normal case/weight: a breadcrumb trail reads as a path, not a label. ---- */
+.g-pane-head.folder-crumbs {
+  text-transform: none; letter-spacing: -.005em; font-weight: 500;
+  font-size: 12.5px; color: var(--muted); flex-wrap: wrap; row-gap: 4px;
+}
+.folder-crumbs .crumb {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-family: inherit; font-size: inherit; font-weight: inherit;
+  background: none; border: none; padding: 2px; margin: -2px;
+  border-radius: var(--r-sm); color: var(--muted); cursor: pointer;
+  transition: color var(--dur) var(--ease);
+}
+.folder-crumbs button.crumb:hover { color: var(--foreground); }
+.folder-crumbs button.crumb:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.folder-crumbs .crumb .ic { width: 13px; height: 13px; color: var(--faint); }
+.folder-crumbs .crumb.is-current { color: var(--foreground); font-weight: 600; cursor: default; }
+.folder-crumbs .crumb-sep { color: var(--faint); font-size: 11px; }
+
+/* Folder row — a navigation target (steps into the folder), not an
+   accordion: no Edit action, count + chevron only, matching the file row's
+   footprint so the two read as one consistent list. */
+.folder-row {
   display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; font-family: inherit;
-  padding: 10px 12px; background: var(--bg-subtle); border: none; cursor: pointer;
-  transition: background var(--dur) var(--ease);
+  padding: 10px 12px; background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--r-lg);
+  cursor: pointer; transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
-.docfolder-head:hover { background: var(--surface-hover); }
-.docfolder-head > .ic:not(.doc-chev) { width: 15px; height: 15px; color: var(--g-accent); flex: none; }
+.folder-row:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.folder-row:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.folder-row > .ic:not(.doc-chev) { width: 15px; height: 15px; color: var(--g-accent); flex: none; }
 .docfolder-count { font-size: 11px; color: var(--faint); font-family: var(--font-mono); margin-right: auto; }
-.docfolder.open > .docfolder-head .doc-chev { transform: rotate(90deg); }
-.docfolder-body {
-  display: none; flex-direction: column; gap: 8px;
-  padding: 10px 10px 10px 20px; border-top: 1px solid var(--separator);
-}
-.docfolder.open > .docfolder-body { display: flex; }
 
 /* ---- Folder docs: edit mode ---- */
 .doc-edit { display: flex; flex-direction: column; gap: 8px; }

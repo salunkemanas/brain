@@ -31,6 +31,7 @@ const ICONS = {
   plus:     '<path d="M12 5v14M5 12h14"/>',
   edit:     '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   trash:    '<path d="M4 7h16"/><path d="M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13"/><path d="M9.5 7V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7"/><path d="M10 11v6M14 11v6"/>',
+  sidebar:  '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
 };
 function icon(name, cls = "ic") {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
