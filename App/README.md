@@ -46,6 +46,21 @@ Press **⌘K** for the command palette. Stop the server with **Ctrl-C**.
   tokens, 8pt grid, system font stack (native-Mac feel), automatic light/dark
   (themed at the token layer — dark raises surfaces lighter, not inverted).
 - **Keyboard**: ⌘K palette for navigation, full focus-visible rings, `prefers-reduced-motion` honored.
+- **Journal** — an always-on composer (mood picker, tags, optional project
+  link) plus two views over one dataset:
+  - **River** — the default, month-grouped timeline. Content is the headline
+    when there's no title (most real entries have none); a mood-colored dot
+    sits on the same rail geometry the Activity feed uses for actor avatars.
+    Toolbar filters by mood and a quick text/tag match; entries tagged to a
+    project surface a clickable cross-nav chip.
+  - **Year in Pixels** — a full-year mood calendar (Daylio's "Year in
+    Pixels", digitized from the analog bullet-journal original), 5 explicit
+    mood hues on the same "invisible until real signal" rule as the fitness
+    heatmap. Click a day to see what's logged.
+  - Ships from the research in `Owner's Inbox/Journal-Page-Design-Options.html`
+    — see that doc for the fuller set of concepts considered and what's
+    deliberately deferred (Cards/Ledger density options, "On This Day"
+    resurfacing) until there's more real history to justify them.
 
 ## Architecture
 
@@ -82,7 +97,8 @@ The app is a small registry, extended in two symmetric places — no rewrite:
    a matching object to `VIEWS` with a `render()` method. It inherits the sidebar,
    the ⌘K palette, and all design tokens automatically.
 
-**Recommended next increment:** a full **Tasks browser** (all statuses, grouping,
-filtering) — it reuses the task row component already built here — paired with
-**⌘K FTS5 search** across journal, meetings, and projects, which turns the palette
-from navigation-only into the signature search surface.
+**Recommended next increment:** **Projects**, **Meetings**, and **Contacts**
+browsers — the three remaining "Soon" nav items — reusing the same view-registry
+pattern (Tasks, Activity, Goals, and Journal are all live). Meetings/Contacts
+in particular want the same cross-navigation principle Journal just shipped
+(a contact's page should list the meetings it appears in, and vice versa).

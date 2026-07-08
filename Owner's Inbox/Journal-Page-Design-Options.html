@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Journal — Design Options</title>
+<style>
+/* ============================================================
+   TOKEN LAYER — lifted from App/web/styles.css so this preview is
+   honest, not a reskin. Same variable names, same light-default /
+   dark-override structure. Mood-ramp tokens are additive, appended
+   at the bottom, and resolve against the same themed base tokens
+   (they don't need their own light/dark blocks).
+   ============================================================ */
+:root{
+  color-scheme: light dark;
+  --slate-1:#fcfcfd; --slate-2:#f7f8f9; --slate-3:#f0f1f3; --slate-4:#e9eaed;
+  --slate-5:#e2e4e8; --slate-6:#dadce1; --slate-7:#cfd2d8; --slate-8:#b6bac2;
+  --slate-9:#8b8f9a; --slate-10:#767b86; --slate-11:#61656e; --slate-12:#17181c;
+  --accent-3:#eef0fb; --accent-4:#e4e7f8; --accent-5:#d6dbf3; --accent-6:#c3caec;
+  --accent-9:#5e6ad2; --accent-10:#515dc6; --accent-11:#4b55c6; --on-accent:#ffffff;
+  --amber-3:#fbefd6; --amber-9:#e2a336; --amber-11:#8a6218;
+  --red-3:#fdeceb;   --red-9:#e5484d;   --red-11:#c62a2f;
+  --green-3:#e7f6ec; --green-9:#46a758; --green-11:#2a7e3b;
+
+  --bg:            var(--slate-1);
+  --bg-subtle:     var(--slate-2);
+  --surface:       #ffffff;
+  --surface-hover: var(--slate-3);
+  --surface-active:var(--slate-4);
+  --border:        var(--slate-6);
+  --border-strong: var(--slate-7);
+  --separator:     var(--slate-4);
+  --muted:         var(--slate-11);
+  --faint:         var(--slate-10);
+  --foreground:    var(--slate-12);
+  --primary:       var(--accent-9);
+  --primary-text:  var(--accent-11);
+  --selected:      var(--accent-3);
+  --ring:          var(--accent-9);
+
+  --shadow-card: 0 1px 2px rgba(16,24,40,.04);
+  --shadow-pop:  0 16px 48px -12px rgba(16,24,40,.24), 0 2px 8px rgba(16,24,40,.08);
+
+  --font-sans: "Inter","Inter var",-apple-system,BlinkMacSystemFont,"SF Pro Text",ui-sans-serif,"Segoe UI",system-ui,sans-serif;
+  --font-mono: ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
+
+  --r-sm:5px; --r-md:7px; --r-lg:10px; --r-xl:13px;
+  --dur:110ms; --ease: cubic-bezier(.22,.61,.36,1);
+
+  /* ---- Mood ramp (additive) — a 5-step valence scale for the calendar/
+     heatmap views, distinct from the 3-bucket chip treatment already
+     shipped elsewhere (good/great share green, low/rough share amber).
+     A glance surface wants 5 readable steps; an inline chip doesn't.
+     References existing themed tokens, so it re-resolves correctly
+     under dark/light with zero duplication. */
+  --mood-great:   var(--green-11);
+  --mood-good:    color-mix(in srgb, var(--green-9) 62%, var(--surface-active));
+  --mood-neutral: var(--slate-8);
+  --mood-low:     var(--amber-9);
+  --mood-rough:   var(--red-9);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --slate-1:#0b0c0d; --slate-2:#0f1011; --slate-3:#141517; --slate-4:#191b1d;
+    --slate-5:#1f2123; --slate-6:#26282b; --slate-7:#313437; --slate-8:#3e4247;
+    --slate-9:#4f545b; --slate-10:#62666d; --slate-11:#8a8f98; --slate-12:#f7f8f8;
+    --accent-3:#191b2e; --accent-4:#20233d; --accent-5:#282c4c; --accent-6:#343a63;
+    --accent-9:#5e6ad2; --accent-10:#6f7ae2; --accent-11:#a7adff;
+    --amber-3:#2a2110; --amber-9:#e2a336; --amber-11:#f5c25b;
+    --red-3:#2a1416;   --red-9:#e5484d;   --red-11:#ff9a97;
+    --green-3:#0f2417; --green-9:#46a758; --green-11:#4cc061;
+    --bg:            var(--slate-1);
+    --bg-subtle:     var(--slate-2);
+    --surface:       #101214;
+    --surface-hover: var(--slate-4);
+    --surface-active:var(--slate-5);
+    --border:        var(--slate-6);
+    --border-strong: var(--slate-7);
+    --separator:     #1a1c1e;
+    --shadow-card:   none;
+    --shadow-pop:    0 20px 56px -16px rgba(0,0,0,.7), 0 2px 10px rgba(0,0,0,.5);
+  }
+}
+/* Review-harness override — forces a theme regardless of OS. Same values
+   as above; higher specificity than the bare :root / media query. */
+html.theme-dark{
+  --slate-1:#0b0c0d; --slate-2:#0f1011; --slate-3:#141517; --slate-4:#191b1d;
+  --slate-5:#1f2123; --slate-6:#26282b; --slate-7:#313437; --slate-8:#3e4247;
+  --slate-9:#4f545b; --slate-10:#62666d; --slate-11:#8a8f98; --slate-12:#f7f8f8;
+  --accent-3:#191b2e; --accent-4:#20233d; --accent-5:#282c4c; --accent-6:#343a63;
+  --accent-9:#5e6ad2; --accent-10:#6f7ae2; --accent-11:#a7adff;
+  --amber-3:#2a2110; --amber-9:#e2a336; --amber-11:#f5c25b;
+  --red-3:#2a1416;   --red-9:#e5484d;   --red-11:#ff9a97;
+  --green-3:#0f2417; --green-9:#46a758; --green-11:#4cc061;
+  --bg:var(--slate-1); --bg-subtle:var(--slate-2); --surface:#101214;
+  --surface-hover:var(--slate-4); --surface-active:var(--slate-5);
+  --border:var(--slate-6); --border-strong:var(--slate-7); --separator:#1a1c1e;
+  --shadow-card:none; --shadow-pop:0 20px 56px -16px rgba(0,0,0,.7), 0 2px 10px rgba(0,0,0,.5);
+}
+html.theme-light{
+  --slate-1:#fcfcfd; --slate-2:#f7f8f9; --slate-3:#f0f1f3; --slate-4:#e9eaed;
+  --slate-5:#e2e4e8; --slate-6:#dadce1; --slate-7:#cfd2d8; --slate-8:#b6bac2;
+  --slate-9:#8b8f9a; --slate-10:#767b86; --slate-11:#61656e; --slate-12:#17181c;
+  --accent-3:#eef0fb; --accent-4:#e4e7f8; --accent-5:#d6dbf3; --accent-6:#c3caec;
+  --accent-9:#5e6ad2; --accent-10:#515dc6; --accent-11:#4b55c6;
+  --amber-3:#fbefd6; --amber-9:#e2a336; --amber-11:#8a6218;
+  --red-3:#fdeceb;   --red-9:#e5484d;   --red-11:#c62a2f;
+  --green-3:#e7f6ec; --green-9:#46a758; --green-11:#2a7e3b;
+  --bg:var(--slate-1); --bg-subtle:var(--slate-2); --surface:#ffffff;
+  --surface-hover:var(--slate-3); --surface-active:var(--slate-4);
+  --border:var(--slate-6); --border-strong:var(--slate-7); --separator:var(--slate-4);
+  --shadow-card:0 1px 2px rgba(16,24,40,.04);
+  --shadow-pop:0 16px 48px -12px rgba(16,24,40,.24), 0 2px 8px rgba(16,24,40,.08);
+}
+
+/* ============================================================
+   Review-document chrome
+   ============================================================ */
+*{box-sizing:border-box;}
+html{-webkit-text-size-adjust:100%;}
+body{
+  margin:0; background:var(--bg); color:var(--foreground);
+  font-family:var(--font-sans); font-size:15px; line-height:1.6;
+  -webkit-font-smoothing:antialiased; letter-spacing:-.006em;
+}
+:focus-visible{outline:2px solid var(--ring); outline-offset:2px; border-radius:4px;}
+.wrap{max-width:1080px; margin:0 auto; padding:0 24px 100px;}
+header.top{padding:40px 0 8px;}
+.eyebrow{font-size:12px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--primary-text);}
+h1{font-size:29px; line-height:1.2; letter-spacing:-.02em; margin:8px 0 10px; font-weight:660;}
+.lede{font-size:16px; color:var(--muted); max-width:74ch; margin:0;}
+.meta{display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:16px; font-size:13px; color:var(--faint);}
+.meta b{color:var(--muted); font-weight:600;}
+
+nav.tabs{position:sticky; top:0; z-index:20; background:color-mix(in srgb,var(--bg) 88%,transparent);
+  backdrop-filter:saturate(180%) blur(12px); -webkit-backdrop-filter:saturate(180%) blur(12px);
+  border-bottom:1px solid var(--border); margin:24px -24px 0; padding:0 24px; display:flex; gap:2px; overflow-x:auto;}
+nav.tabs button{appearance:none; background:none; border:none; font:inherit; cursor:pointer;
+  padding:12px 12px 11px; color:var(--muted); font-size:13.5px; font-weight:550;
+  border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; letter-spacing:-.01em;}
+nav.tabs button:hover{color:var(--foreground);}
+nav.tabs button[aria-selected="true"]{color:var(--foreground); border-bottom-color:var(--ring);}
+
+.panel{display:none; padding-top:30px;}
+.panel[data-active]{display:block; animation:fade .16s ease-out;}
+@keyframes fade{from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:none;}}
+@media (prefers-reduced-motion:reduce){.panel[data-active]{animation:none;}}
+
+h2{font-size:21px; letter-spacing:-.017em; font-weight:640; margin:8px 0 4px;}
+h3.sec{font-size:15.5px; letter-spacing:-.01em; font-weight:640; margin:30px 0 8px;}
+p{margin:8px 0; max-width:74ch;}
+.section-lede{color:var(--muted); max-width:72ch; margin:4px 0 18px;}
+strong{font-weight:640;}
+a{color:var(--primary-text); text-decoration:none;} a:hover{text-decoration:underline;}
+code{font-family:var(--font-mono); font-size:.86em; background:var(--surface-active); padding:1px 5px; border-radius:5px;}
+hr{border:none; border-top:1px solid var(--separator); margin:32px 0;}
+ul.tight{margin:8px 0; padding-left:18px;} ul.tight li{margin:6px 0; max-width:70ch;}
+
+.mock{border:1px solid var(--border); border-radius:var(--r-xl); background:var(--bg-subtle); overflow:hidden; box-shadow:var(--shadow-card);}
+.mock-bar{display:flex; align-items:center; gap:8px; padding:9px 14px; border-bottom:1px solid var(--border); background:var(--surface); font-size:12px; color:var(--faint);}
+.dots{display:flex; gap:6px;} .dots i{width:9px; height:9px; border-radius:50%; background:var(--slate-6);}
+.mock-title{margin-left:6px; font-weight:550; letter-spacing:-.01em; color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.mock-body{padding:20px 22px; background:var(--surface);}
+.caption{font-size:12.5px; color:var(--faint); margin:10px 2px 0; max-width:74ch; line-height:1.55;}
+.caption b{color:var(--muted); font-weight:600;}
+.callout-note{border:1px dashed var(--border-strong); border-radius:var(--r-md); padding:12px 14px; background:var(--bg-subtle); font-size:13px; color:var(--muted); margin:14px 0; max-width:74ch; line-height:1.55;}
+.callout-note b{color:var(--foreground);}
+.callout-note.warn{background:var(--amber-3); border-color:color-mix(in srgb, var(--amber-9) 45%, var(--border-strong)); border-style:solid;}
+.callout-note.warn b{color:var(--amber-11);}
+
+.spec{border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden; margin:14px 0;}
+.spec dl{display:grid; grid-template-columns:150px 1fr; margin:0;}
+.spec dt{padding:9px 14px; background:var(--bg-subtle); font-size:12px; color:var(--faint); border-top:1px solid var(--border); font-weight:550;}
+.spec dt:first-child, .spec dd:first-child{border-top:none;}
+.spec dd{margin:0; padding:9px 14px; border-top:1px solid var(--border); font-size:13px; color:var(--foreground); background:var(--surface);}
+
+.seg{display:inline-flex; background:var(--bg-subtle); border:1px solid var(--border); border-radius:var(--r-md); padding:2px; gap:2px;}
+.seg button{font-family:inherit; font-size:12px; font-weight:500; color:var(--muted); background:none; border:none;
+  padding:5px 10px; border-radius:var(--r-sm); cursor:pointer; transition:background var(--dur) var(--ease), color var(--dur) var(--ease);}
+.seg button:hover{color:var(--foreground);}
+.seg button.active{background:var(--surface); color:var(--foreground); box-shadow:var(--shadow-card);}
+
+.btn{display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:var(--r-sm);
+  font-size:12.5px; font-weight:500; font-family:inherit; color:var(--muted); background:var(--surface);
+  border:1px solid var(--border); cursor:pointer; transition:background var(--dur) var(--ease), color var(--dur) var(--ease);}
+.btn:hover{background:var(--surface-hover); color:var(--foreground); border-color:var(--border-strong);}
+.btn.primary{background:var(--primary); color:#fff; border-color:transparent;}
+.btn.primary:hover{background:var(--accent-10); color:#fff;}
+.btn:disabled{opacity:.5; cursor:default;}
+.ic{width:14px; height:14px; flex:none;}
+
+/* ---- stat tiles (data snapshot) ---- */
+.stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:16px 0 6px;}
+.stat{background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); padding:12px 14px; box-shadow:var(--shadow-card);}
+.stat-value{font-size:20px; font-weight:650; letter-spacing:-.03em;}
+.stat-label{font-size:11.5px; color:var(--muted); margin-top:3px;}
+.stat-sub{font-size:11px; color:var(--faint); margin-top:5px; line-height:1.4;}
+
+/* ---- reference cards (research signals) ---- */
+.refcard-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; margin:14px 0;}
+.refcard{border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); padding:14px 16px; box-shadow:var(--shadow-card);}
+.refcard-app{font-size:13.5px; font-weight:650; letter-spacing:-.01em;}
+.refcard-tech{font-size:10.5px; font-weight:650; text-transform:uppercase; letter-spacing:.03em; color:var(--primary-text); margin-top:3px;}
+.refcard-body{font-size:12.5px; color:var(--muted); line-height:1.55; margin-top:8px;}
+.refcard-src{font-size:11px; color:var(--faint); margin-top:10px; display:block;}
+
+/* ---- tags / mood chips (shared) ---- */
+.tag{font-size:11px; color:var(--faint);} .tag::before{content:"#"; opacity:.5;}
+.mdot{width:8px; height:8px; border-radius:50%; flex:none; display:inline-block;}
+.moodchip{display:inline-flex; align-items:center; gap:5px; font-size:10.5px; font-weight:600; padding:2px 8px; border-radius:999px; white-space:nowrap;}
+.projchip{display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:550; color:var(--primary-text); background:var(--selected); padding:3px 9px; border-radius:999px;}
+.projchip:hover{text-decoration:none;}
+
+/* ============================================================
+   Concept A — The River (timeline)
+   ============================================================ */
+.onthisday{border:1px dashed var(--border-strong); border-radius:var(--r-lg); background:var(--bg-subtle);
+  padding:13px 16px; margin-bottom:16px; display:flex; gap:12px; align-items:flex-start;}
+.onthisday-badge{width:28px; height:28px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center;
+  background:var(--selected); color:var(--primary-text);}
+.onthisday-eyebrow{font-size:10.5px; font-weight:650; text-transform:uppercase; letter-spacing:.04em; color:var(--primary-text);}
+.onthisday-txt{font-size:13px; color:var(--muted); margin-top:3px; line-height:1.5;}
+.onthisday-txt b{color:var(--foreground); font-weight:600;}
+
+.river{border:1px solid var(--border); border-radius:var(--r-xl); background:var(--surface); box-shadow:var(--shadow-card); overflow:hidden;}
+.river-month{padding:11px 18px 8px; font-size:11.5px; font-weight:650; text-transform:uppercase; letter-spacing:.04em; color:var(--faint); background:var(--bg-subtle); border-bottom:1px solid var(--separator);}
+.river-month:not(:first-child){border-top:1px solid var(--separator);}
+.river-body{position:relative;}
+.river-body::before{content:""; position:absolute; left:29px; top:4px; bottom:4px; width:1.5px; background:var(--separator);}
+.river-row{display:flex; gap:12px; padding:13px 18px 13px 0; border-bottom:1px solid var(--separator); position:relative;}
+.river-row:last-child{border-bottom:none;}
+.river-rail{width:29px; flex:none; display:flex; justify-content:center; padding-top:4px; position:relative; z-index:1;}
+.river-dot{width:11px; height:11px; border-radius:50%; box-shadow:0 0 0 3px var(--surface);}
+.river-main{flex:1; min-width:0;}
+.river-top{display:flex; align-items:baseline; gap:9px; flex-wrap:wrap;}
+.river-date{font-size:11px; color:var(--faint); font-weight:650; font-variant-numeric:tabular-nums;}
+.river-title{font-size:13.5px; font-weight:650; letter-spacing:-.008em;}
+.river-quote{font-size:14.5px; line-height:1.6; color:var(--foreground); margin-top:4px; max-width:62ch;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+.river-quote.as-title{font-weight:560;}
+.river-tagrow{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:9px;}
+
+/* ============================================================
+   Concept B — Year in Pixels (mood calendar)
+   ============================================================ */
+.yip-wrap{border:1px solid var(--border); border-radius:var(--r-xl); background:var(--surface); padding:18px 20px; box-shadow:var(--shadow-card);}
+.yip-row{display:grid; grid-template-columns:40px repeat(31,1fr); gap:3px; align-items:center; margin-bottom:3px;}
+.yip-mlabel{font-size:10.5px; font-weight:600; color:var(--faint); text-transform:uppercase; letter-spacing:.02em;}
+.yip-cell{appearance:none; -webkit-appearance:none; font:inherit; color:inherit; display:block; width:100%;
+  aspect-ratio:1; min-width:8px; border:none; border-radius:3px; background:var(--surface-active); cursor:pointer;
+  transition:transform 90ms var(--ease), outline-color 90ms var(--ease);}
+.yip-cell:hover, .yip-cell:focus-visible{transform:scale(1.35); outline:1.5px solid var(--border-strong); outline-offset:1px;}
+.yip-cell.blank{visibility:hidden; cursor:default;}
+.yip-cell.is-real{outline:1.5px solid var(--foreground); outline-offset:1px;}
+.yip-legend{display:flex; align-items:center; gap:16px; margin-top:16px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); padding-top:14px; border-top:1px solid var(--separator);}
+.yip-legend .sw{width:9px; height:9px; border-radius:3px; display:inline-block; margin-right:5px; vertical-align:-1px;}
+.yip-detail{margin-top:14px; padding:12px 14px; border-radius:var(--r-md); background:var(--bg-subtle); font-size:12.5px; color:var(--muted); line-height:1.55; min-height:20px;}
+.yip-detail b{color:var(--foreground);}
+.yip-detail .empty{color:var(--faint);}
+
+.monthcal{border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--shadow-card); padding:14px 16px; max-width:280px;}
+.monthcal-head{font-size:12px; font-weight:650; margin-bottom:10px;}
+.monthcal-grid{display:grid; grid-template-columns:repeat(7,1fr); gap:4px;}
+.monthcal-dow{font-size:9.5px; color:var(--faint); text-align:center; font-weight:600;}
+.monthcal-day{aspect-ratio:1; border-radius:5px; display:flex; align-items:center; justify-content:center; font-size:10.5px; color:var(--muted); background:var(--bg-subtle); position:relative;}
+.monthcal-day.blank{background:none;}
+.monthcal-day .dot{position:absolute; bottom:3px; width:5px; height:5px; border-radius:50%;}
+.monthcal-day.today{outline:1.5px solid var(--primary); color:var(--foreground); font-weight:650;}
+
+/* ============================================================
+   Concepts C/D — Cards & Ledger
+   ============================================================ */
+.jcard-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px;}
+.jcard{border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--shadow-card);
+  padding:13px 14px 14px 16px; position:relative; overflow:hidden;}
+.jcard::before{content:""; position:absolute; inset:0 auto 0 0; width:3px;}
+.jcard-date{font-size:10.5px; font-weight:650; letter-spacing:.03em; text-transform:uppercase; color:var(--faint);}
+.jcard-title{font-size:13px; font-weight:650; margin-top:5px; line-height:1.35;}
+.jcard-body{font-size:12px; color:var(--muted); line-height:1.55; margin-top:5px; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden;}
+.jcard-tags{display:flex; gap:5px; flex-wrap:wrap; margin-top:10px;}
+
+.ledger{border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); overflow:hidden;}
+.ledger-row{display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--separator); cursor:pointer;}
+.ledger-row:last-child{border-bottom:none;}
+.ledger-row:hover{background:var(--surface-hover);}
+.ledger-date{width:56px; flex:none; font-size:11.5px; color:var(--faint); font-variant-numeric:tabular-nums; font-weight:600;}
+.ledger-txt{flex:1; min-width:0; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--foreground);}
+.ledger-tags{flex:none; font-size:11px; color:var(--faint); max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.ledger-chev{flex:none; color:var(--faint); transition:transform 110ms var(--ease); width:14px; height:14px;}
+.ledger-row.open .ledger-chev{transform:rotate(90deg);}
+.ledger-detail{display:none; padding:2px 14px 12px 80px; font-size:12.5px; color:var(--muted); line-height:1.6;}
+.ledger-detail.open{display:block;}
+
+/* ============================================================
+   Composer
+   ============================================================ */
+.composer{border:1px solid var(--border); border-radius:var(--r-xl); background:var(--surface); box-shadow:var(--shadow-card); padding:14px 16px;}
+.composer-moods{display:flex; align-items:center; gap:7px; margin-bottom:11px;}
+.composer-moods-label{font-size:11px; color:var(--faint); margin-right:2px;}
+.mood-pick{appearance:none; -webkit-appearance:none; width:24px; height:24px; border-radius:50%; border:2px solid transparent; cursor:pointer; padding:0;
+  transition:transform 110ms var(--ease), border-color 110ms var(--ease);}
+.mood-pick:hover{transform:scale(1.1);}
+.mood-pick.sel{border-color:var(--foreground); transform:scale(1.12);}
+.composer textarea{width:100%; border:none; background:none; font-family:inherit; font-size:14px; line-height:1.55;
+  color:var(--foreground); resize:none; min-height:56px; display:block;}
+.composer textarea:focus{outline:none;}
+.composer textarea::placeholder{color:var(--faint);}
+.composer-foot{display:flex; align-items:center; gap:10px; margin-top:8px; padding-top:11px; border-top:1px solid var(--separator);}
+.tag-input{flex:1; font-family:inherit; font-size:12px; color:var(--muted); background:var(--bg-subtle);
+  border:1px solid var(--border); border-radius:999px; padding:5px 12px;}
+.tag-input::placeholder{color:var(--faint);}
+.tag-input:focus{outline:none; border-color:var(--accent-6);}
+
+/* ---- palette mock (search) ---- */
+.pmock{border:1px solid var(--border-strong); border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--shadow-pop); overflow:hidden; max-width:540px;}
+.pmock-search{display:flex; align-items:center; gap:9px; padding:11px 14px; border-bottom:1px solid var(--separator); font-size:13.5px; color:var(--muted);}
+.pmock-row{display:flex; align-items:center; gap:10px; padding:9px 14px; border-bottom:1px solid var(--separator);}
+.pmock-row:last-child{border-bottom:none;}
+.pmock-row .body{min-width:0; flex:1;}
+.pmock-row .t{font-size:12.5px; font-weight:550; color:var(--foreground);}
+.pmock-row .s{font-size:11.5px; color:var(--muted); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.pmock-row .s mark{background:none; color:var(--foreground); font-weight:650;}
+.pmock-row .k{margin-left:auto; font-size:10px; color:var(--faint); flex:none;}
+
+/* ---- side-by-side ---- */
+.side-by-side{display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start;}
+@media (max-width:820px){.side-by-side{grid-template-columns:1fr;}}
+.sbs-label{font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.04em; color:var(--faint); margin-bottom:8px;}
+
+/* ---- recommendation table ---- */
+table{border-collapse:collapse; width:100%; font-size:13.5px; margin:12px 0;}
+th,td{text-align:left; padding:9px 12px; border-bottom:1px solid var(--border); vertical-align:top;}
+th{font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:var(--faint); font-weight:600;}
+.tblwrap{overflow-x:auto; border:1px solid var(--border); border-radius:var(--r-lg);}
+.tblwrap table{margin:0;} .tblwrap tr:last-child td{border-bottom:none;}
+.verdict{display:inline-flex; align-items:center; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; white-space:nowrap;}
+.v-now{background:var(--green-3); color:var(--green-11);}
+.v-later{background:var(--amber-3); color:var(--amber-11);}
+.v-open{background:var(--surface-active); color:var(--faint);}
+
+.appearance-ctl{position:fixed; top:16px; right:16px; z-index:100; box-shadow:var(--shadow-pop); border-radius:var(--r-md); background:var(--surface);}
+.footer{margin-top:52px; padding-top:20px; border-top:1px solid var(--separator); font-size:12.5px; color:var(--faint); line-height:1.6;}
+</style>
+</head>
+<body>
+
+<div class="appearance-ctl seg" role="group" aria-label="Preview appearance (review aid only)">
+  <button data-theme="auto" class="active" title="Follow system">Auto</button>
+  <button data-theme="dark" title="Force dark">Dark</button>
+  <button data-theme="light" title="Force light">Light</button>
+</div>
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">Journal · design exploration</div>
+  <h1>What does journaling actually feel like here?</h1>
+  <p class="lede">Five real products, one dataset (the owner's actual four entries, extended with clearly-labeled
+  illustrative days to preview it at a usable density), and five distinct directions for the Journal page —
+  deliberately <em>not</em> a dated-file list. Everything below is a live, clickable mockup against Brain's real
+  tokens; nothing is wired into <code>App/web</code> yet.</p>
+  <div class="meta">
+    <span><b>From</b> Mira (design engineering)</span>
+    <span><b>For</b> the owner</span>
+    <span><b>Date</b> 2026-07-09</span>
+    <span><b>Status</b> review — not built</span>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Sections">
+  <button role="tab" aria-selected="true" data-tab="brief">The brief</button>
+  <button role="tab" aria-selected="false" data-tab="research">Research signals</button>
+  <button role="tab" aria-selected="false" data-tab="river">River — primary view</button>
+  <button role="tab" aria-selected="false" data-tab="calendar">Year in Pixels</button>
+  <button role="tab" aria-selected="false" data-tab="lenses">Cards &amp; Ledger</button>
+  <button role="tab" aria-selected="false" data-tab="capture">Capture &amp; cross-nav</button>
+  <button role="tab" aria-selected="false" data-tab="rec">Recommendation</button>
+</nav>
+
+<!-- ============================ BRIEF ============================ -->
+<section class="panel" data-active id="brief" role="tabpanel">
+  <h2>The anti-goal: a folder of dated files</h2>
+  <p class="section-lede">The obvious, laziest version of a Journal page is a flat list of dates you click into one
+  at a time — a Finder window with better fonts. That throws away the two things that actually make journal data
+  interesting: <b>mood as a trend</b>, not just a field on one entry, and <b>frequency/density as a pattern</b>, not
+  just a count. The five concepts below all treat the journal as a dataset you can see the shape of, with drill-down
+  as the second move, not the first.</p>
+
+  <h3 class="sec">The real schema — this is what's actually there</h3>
+  <div class="spec">
+    <dl>
+      <dt>entry_date</dt><dd>Defaults to today. <b>Multiple entries per day are explicitly allowed</b> — two of the owner's four real rows share <code>2026-07-05</code>. Any design that assumes one-entry-per-day breaks on day one.</dd>
+      <dt>title</dt><dd>Optional — 3 of 4 real entries have none. A view can't rely on title as the primary label; content itself has to carry the weight, Craft/Notion-style ("first line becomes the heading when there isn't one").</dd>
+      <dt>mood</dt><dd>One of <code>great · good · neutral · low · rough</code>, or <code>NULL</code>. A real 5-point ordinal scale — worth a real 5-color ramp, not 3 buckets.</dd>
+      <dt>tags</dt><dd>Free-form, comma-separated. The owner's real tags already cluster around goal themes (<code>exercise</code>, <code>nutrition</code>, <code>physique</code>) without anyone declaring a taxonomy — filtering by tag is closer to filtering by "which part of life" than a folder ever could be.</dd>
+      <dt>project_id</dt><dd>Optional link to <code>projects</code>. NULL on all four real rows today, but the column exists — cross-navigation is a data-model decision already made, just not populated yet.</dd>
+    </dl>
+  </div>
+
+  <h3 class="sec">Where things stand today</h3>
+  <div class="mock" style="max-width:300px;">
+    <div class="mock-body" style="padding:14px 16px;">
+      <div style="font-size:11px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">Sidebar — Brain app</div>
+      <div style="display:flex;flex-direction:column;gap:2px;font-size:12.5px;">
+        <div style="padding:5px 8px;border-radius:6px;color:var(--muted);">Today</div>
+        <div style="padding:5px 8px;border-radius:6px;color:var(--muted);">Tasks</div>
+        <div style="padding:5px 8px;border-radius:6px;color:var(--muted);">Activity</div>
+        <div style="padding:5px 8px;border-radius:6px;display:flex;align-items:center;color:var(--faint);">Journal<span style="margin-left:auto;font-size:10px;font-weight:550;color:var(--faint);background:var(--surface-active);padding:1px 6px;border-radius:999px;">Soon</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="caption"><b>Real, today</b> — the nav item exists and is disabled. What's <em>not</em> missing: <code>server.py</code> already indexes <code>journal_entries</code> into <code>journal_entries_fts</code> and serves it through <code>/api/search</code> with real <code>bm25()</code> ranking and <code>snippet()</code> highlighting — reachable via ⌘K today, just with nowhere to land afterward. This page is about giving that data a home, not building the plumbing from scratch.</p>
+
+  <h3 class="sec">The data, honestly</h3>
+  <div class="stats">
+    <div class="stat"><div class="stat-value">4</div><div class="stat-label">real entries</div><div class="stat-sub">all from the last 4 days</div></div>
+    <div class="stat"><div class="stat-value">2</div><div class="stat-label">same-day entries</div><div class="stat-sub">Jul 5 has two rows</div></div>
+    <div class="stat"><div class="stat-value">3 of 5</div><div class="stat-label">mood values used</div><div class="stat-sub">great, good, neutral — one entry has no mood at all</div></div>
+    <div class="stat"><div class="stat-value">0</div><div class="stat-label">linked to a project</div><div class="stat-sub"><code>project_id</code> is NULL on every row</div></div>
+  </div>
+  <p class="caption"><b>What this means for the mockups</b> — a handful of concepts below (the calendar, the month-grouped river, "On this day") need more than 4 days to read as anything. Those use clearly-labeled <em>illustrative</em> entries — generated to preview the pattern at a plausible few-months density, not real disclosures. The four real rows are reproduced verbatim throughout and are visually distinguishable in the Year-in-Pixels grid (outlined cells).</p>
+
+  <h3 class="sec">Principles carried through every concept</h3>
+  <ul class="tight">
+    <li><b>Progressive disclosure</b> — a glance layer (calendar/timeline density) before the full text of any one entry.</li>
+    <li><b>Mood is a first-class dimension</b>, not a chip bolted onto a card — it gets its own visual channel (color) in every view, not just a label.</li>
+    <li><b>Cross-navigation</b> — an entry tagged to a project should say so and link there, and the project should be able to show its own journal thread back.</li>
+    <li><b>Multiple views, one dataset</b> — Notion and Obsidian both let one set of daily notes be read as a list, a calendar, or a gallery. The concepts below aren't four competing rebuilds; several are lenses meant to coexist behind a view switcher.</li>
+    <li><b>Perceived speed</b> — capture has to be frictionless (inline, optimistic) or it won't get used daily; retrieval has to be instant since it's a local read.</li>
+  </ul>
+</section>
+
+<!-- ============================ RESEARCH ============================ -->
+<section class="panel" id="research" role="tabpanel">
+  <h2>Five products, five techniques worth stealing</h2>
+  <p class="section-lede">Not a survey for its own sake — each card names the one mechanic that shows up as a
+  concept later in this doc, plus a citation.</p>
+
+  <div class="refcard-grid">
+    <div class="refcard">
+      <div class="refcard-app">Day One</div>
+      <div class="refcard-tech">Timeline · Calendar · On This Day</div>
+      <div class="refcard-body">Three views over one dataset, switchable from the same nav, plus a resurfacing
+      feature that pulls whatever you logged on this calendar date in a prior month/year back into view — memory
+      as a passive gift, not a search you had to think to run.</div>
+      <a class="refcard-src" href="https://dayoneapp.com/guides/tips-and-tutorials/on-this-day-view/" target="_blank" rel="noopener">dayoneapp.com — On This Day View ↗</a>
+    </div>
+    <div class="refcard">
+      <div class="refcard-app">Daylio</div>
+      <div class="refcard-tech">Year in Pixels · 5-point mood scale</div>
+      <div class="refcard-body">A full year rendered as a grid of colored days — the mosaic concept originated in
+      analog bullet journals and Daylio digitized it. Low-friction "tap a mood, optionally add a note" logging is
+      the other half: consistency over prose length.</div>
+      <a class="refcard-src" href="https://daylio.net/" target="_blank" rel="noopener">daylio.net ↗</a> · <a class="refcard-src" style="display:inline;margin:0;" href="https://en.wikipedia.org/wiki/Daylio" target="_blank" rel="noopener">Wikipedia — origin of Year in Pixels ↗</a>
+    </div>
+    <div class="refcard">
+      <div class="refcard-app">Apple Journal</div>
+      <div class="refcard-tech">Natural-mapping timeline · streaks</div>
+      <div class="refcard-body">A vertical chronological list that maps directly to how people picture "time
+      passing" — the strongest single argument for the River concept below. Its documented weakness is real too:
+      filters and bookmarks hide behind icons with weak signifiers.</div>
+      <a class="refcard-src" href="https://ixd.prattsi.org/2026/02/design-critique-journal-iphone-app/" target="_blank" rel="noopener">IXD@Pratt — design critique ↗</a>
+    </div>
+    <div class="refcard">
+      <div class="refcard-app">Notion &amp; Obsidian</div>
+      <div class="refcard-tech">One dataset, many views · backlinks</div>
+      <div class="refcard-body">Daily notes are one table read as a list, a calendar, or a gallery depending on the
+      moment — same database view switcher, different lens. Backlinks make "this note mentions that project"
+      bidirectional automatically, which is the cross-navigation principle in miniature.</div>
+    </div>
+    <div class="refcard">
+      <div class="refcard-app">Craft</div>
+      <div class="refcard-tech">Card blocks · always-on composer</div>
+      <div class="refcard-body">Entries render as visually distinct cards rather than plain rows, and writing starts
+      from an always-present input, not a "New" button that opens a modal — capture and browsing share the same
+      surface.</div>
+    </div>
+  </div>
+
+  <div class="callout-note warn">
+    <b>Guardrail, not just inspiration:</b> Apple Journal's own reviewers flag that its minimal aesthetic hides
+    filters, search, and bookmarks behind weak icon-only affordances. Every concept below keeps mood/tag filtering
+    and search visible in the toolbar, not buried in an overflow menu.
+  </div>
+</section>
+
+<!-- ============================ RIVER ============================ -->
+<section class="panel" id="river" role="tabpanel">
+  <h2>Concept A — The River (recommended primary view)</h2>
+  <p class="section-lede">A flowing, reverse-chronological read grouped by month — Apple Journal / Day One's timeline,
+  redrawn on Brain's own visual language: the same rail-with-avatar geometry already shipped on the Activity feed,
+  just with a mood-colored dot standing in for an actor avatar. Content <em>is</em> the headline when there's no
+  title (3 of 4 real entries have none) — no entry ever reads as "Untitled."</p>
+
+  <div id="onthisday-slot"></div>
+
+  <div class="river" id="river-mock"></div>
+  <p class="caption"><b>What's real vs. illustrative</b> — rows dated Jul 5–8 2026 reproduce the owner's actual four
+  entries verbatim (including the missing mood on the trek entry — shown as an empty ring, not a fabricated
+  "neutral"). April–July rows are illustrative, added only so month grouping and the "On this day" card above have
+  something to group and resurface.</p>
+
+  <h3 class="sec">Why a pull-quote, not a card</h3>
+  <p class="section-lede">Day One and Apple Journal both let the entry's own first line carry the visual weight —
+  no separate "title" UI chrome fighting for space above three words of actual content. Tags stay small and
+  secondary, mood lives in the rail where it reads as a trend when you scan down, not just a fact about one row.</p>
+</section>
+
+<!-- ============================ CALENDAR ============================ -->
+<section class="panel" id="calendar" role="tabpanel">
+  <h2>Concept B — Year in Pixels (the glance layer)</h2>
+  <p class="section-lede">Daylio's move, using Brain's <em>own</em> existing contribution-heatmap pattern — the
+  <code>--gh-0…4</code> tokens already power the fitness-goal streak grid in <code>styles.css</code>. Here the same
+  "invisible until there's signal" philosophy gets 5 explicit mood hues instead of one intensity ramp. Click any
+  colored day.</p>
+
+  <div class="yip-wrap">
+    <div id="yip-grid"></div>
+    <div class="yip-legend">
+      <span><i class="sw" style="background:var(--mood-great)"></i>Great</span>
+      <span><i class="sw" style="background:var(--mood-good)"></i>Good</span>
+      <span><i class="sw" style="background:var(--mood-neutral)"></i>Neutral</span>
+      <span><i class="sw" style="background:var(--mood-low)"></i>Low</span>
+      <span><i class="sw" style="background:var(--mood-rough)"></i>Rough</span>
+      <span><i class="sw" style="background:var(--surface-active);border:1px solid var(--border);"></i>Not logged</span>
+      <span style="margin-left:auto;"><i class="sw" style="background:none;border:1.5px solid var(--foreground);"></i>Real entry</span>
+    </div>
+    <div class="yip-detail" id="yip-detail">Click a day to see what's logged.</div>
+  </div>
+  <p class="caption"><b>Honest empty state</b> — Jan–Mar and everything after Jul 8 render identically to a quiet
+  day: no color, because no signal, by the same design rule already established for the fitness heatmap
+  ("a quiet day and a not-yet-logged day read as the same shade of nothing"). Apr–Jul cells are generated to preview
+  density; Jul 5, 6, and 8 are outlined because they carry the owner's real logged moods.</p>
+
+  <h3 class="sec">The same lens, sized for a dashboard tile</h3>
+  <p class="section-lede">Home already has an "at a glance" stat-tile row. A compact month calendar — not the full
+  year — fits there directly, giving mood a presence on Today without a dedicated visit to Journal.</p>
+  <div class="monthcal" id="monthcal-mock"></div>
+  <p class="caption">Same color logic, 7 columns instead of 31 — this is the "multiple views, one dataset" principle
+  applied down to widget scale, not just full-page views.</p>
+</section>
+
+<!-- ============================ LENSES ============================ -->
+<section class="panel" id="lenses" role="tabpanel">
+  <h2>Concepts C &amp; D — two more lenses, one switcher</h2>
+  <p class="section-lede">Rather than pitching Cards and Ledger as competing rebuilds, this is what a real view
+  switcher over the identical 15-row dataset looks like — flip it and watch the same rows re-flow.</p>
+
+  <div class="seg" data-group="lens" style="margin-bottom:14px;">
+    <button data-val="cards" class="active">Cards</button>
+    <button data-val="ledger">Ledger</button>
+  </div>
+  <div id="lens-mount"></div>
+
+  <div class="side-by-side" style="margin-top:24px;">
+    <div>
+      <div class="sbs-label">Cards — when it's worth lingering</div>
+      <p style="font-size:13px;color:var(--muted);margin:0;">Craft's block treatment: a mood-accented edge, more of
+      the entry visible at once, a scrapbook you'd actually want to skim on a slow morning. Costs density — fewer
+      rows fit on screen.</p>
+    </div>
+    <div>
+      <div class="sbs-label">Ledger — when it's a habit, not an essay</div>
+      <p style="font-size:13px;color:var(--muted);margin:0;">Daylio's tap-and-go instinct, and the "one line a day"
+      genre generally: a terse row per entry, expandable on click. This is the view for someone who logs daily in
+      six words — the River would make six words look lonely; the Ledger makes it look like a streak.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ CAPTURE & CROSS-NAV ============================ -->
+<section class="panel" id="capture" role="tabpanel">
+  <h2>Frictionless capture, and linking the journal into the rest of the brain</h2>
+
+  <h3 class="sec">An always-on composer, not a "New Entry" modal</h3>
+  <p class="section-lede">Craft and Notion's daily-note pattern: writing starts at the top of the list you're already
+  looking at. Optimistic append — the row shows up in the River immediately, no spinner, no page change — matters
+  more here than almost anywhere else in the app, since this is the one view meant to be touched every day.</p>
+  <div class="composer" style="max-width:560px;">
+    <div class="composer-moods">
+      <span class="composer-moods-label">Mood</span>
+      <button class="mood-pick" data-mood="great" style="background:var(--mood-great)" title="Great" aria-label="Great"></button>
+      <button class="mood-pick sel" data-mood="good" style="background:var(--mood-good)" title="Good" aria-label="Good"></button>
+      <button class="mood-pick" data-mood="neutral" style="background:var(--mood-neutral)" title="Neutral" aria-label="Neutral"></button>
+      <button class="mood-pick" data-mood="low" style="background:var(--mood-low)" title="Low" aria-label="Low"></button>
+      <button class="mood-pick" data-mood="rough" style="background:var(--mood-rough)" title="Rough" aria-label="Rough"></button>
+      <button class="mood-pick" data-mood="" style="background:none;border:1.5px dashed var(--border-strong);" title="No mood" aria-label="No mood"></button>
+    </div>
+    <textarea placeholder="What's going on today?" rows="2"></textarea>
+    <div class="composer-foot">
+      <input class="tag-input" placeholder="tags, comma-separated" style="max-width:220px;">
+      <button class="btn primary" style="margin-left:auto;">Save entry</button>
+    </div>
+  </div>
+  <p class="caption">Backed by a validated <code>POST /api/journal</code> write, following the exact pattern
+  <code>server.py</code> already uses for tasks (<code>create_task</code> → <code>WRITE_ROUTES</code> → logs to
+  <code>activity_log</code>) — this isn't a new architecture, just the same one-write-path convention applied to a
+  new table.</p>
+
+  <h3 class="sec">Cross-navigation: journal ↔ project</h3>
+  <p class="section-lede"><code>project_id</code> is NULL on every real row today, so this is illustrative of the
+  affordance — shown against the real Jul 5 "Building out Edith" entry, which is unmistakably about one specific
+  project even though it isn't linked yet.</p>
+  <div class="river" style="max-width:600px;">
+    <div class="river-body" style="padding:2px 0;">
+      <div class="river-row" style="padding-left:0;">
+        <div class="river-rail"><span class="river-dot" style="background:var(--mood-great)"></span></div>
+        <div class="river-main">
+          <div class="river-top"><span class="river-date">Jul 5</span><span class="river-title">Building out Edith and the team</span></div>
+          <div class="river-quote">Spent today setting up my personal AI system. I renamed my orchestrator from Jarvis to Edith — she runs the team and never does the work herself, she just routes it to the right person…</div>
+          <div class="river-tagrow">
+            <a class="projchip" href="#" onclick="return false"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v16"/></svg>Brain — personal AI orchestrator</a>
+            <span class="tag">edith</span><span class="tag">team</span><span class="tag">brain</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="caption">The reverse view matters equally: a project's detail page (already built, two-pane rail layout)
+  gets a "Journal" tab alongside Overview/Progress showing every entry linked to it — same principle Mira's brief
+  already applies to contacts↔meetings, just extended one edge further.</p>
+
+  <h3 class="sec">Search already reaches the journal — it just has nowhere to send you</h3>
+  <p class="section-lede">This isn't proposed work: <code>q_search()</code> already queries <code>journal_entries_fts</code>
+  with real <code>bm25()</code> ranking and <code>snippet()</code> highlighting, reachable today via ⌘K. What's
+  missing is a mood/tag filter row on the Journal page itself, for when search isn't the entry point.</p>
+  <div class="pmock">
+    <div class="pmock-search"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>trekked</div>
+    <div class="pmock-row">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="color:var(--faint)"><path d="M4 4a2 2 0 0 1 2-2h12v18H6a2 2 0 0 0-2 2z"/><path d="M8 7h7M8 11h7"/></svg>
+      <div class="body"><div class="t">Journal · Jul 5, 2026</div><div class="s">…<mark>Trekked</mark> ~5.5km over 2 hours. Good activity day, but ate…</div></div>
+      <div class="k">↵ open</div>
+    </div>
+  </div>
+  <p class="caption">Real <code>bm25()</code> + <code>snippet()</code> output shape, not a mockup of the ranking —
+  only the page it lands on (a Journal detail peek) is unbuilt.</p>
+</section>
+
+<!-- ============================ RECOMMENDATION ============================ -->
+<section class="panel" id="rec" role="tabpanel">
+  <h2>What I'd actually build, in order</h2>
+  <div class="tblwrap">
+  <table>
+    <thead><tr><th style="width:26%">Change</th><th>Why</th><th style="width:12%">Verdict</th></tr></thead>
+    <tbody>
+      <tr><td><b>River as the default view</b><br><span style="color:var(--faint);font-size:12px;">month groups, mood rail, content-as-headline</span></td>
+        <td>Matches the mental model (natural mapping) every reviewed app leans on; reuses the Activity feed's rail component almost as-is.</td>
+        <td><span class="verdict v-now">Now</span></td></tr>
+      <tr><td><b>Always-on inline composer</b></td>
+        <td>The one view meant to be touched daily — friction here kills the habit before the UI even matters. Reuses the existing task write pattern.</td>
+        <td><span class="verdict v-now">Now</span></td></tr>
+      <tr><td><b>Mood/tag filter toolbar + on-page search box</b></td>
+        <td>FTS5 plumbing already exists server-side; this is wiring, not new capability. Also the direct fix for the Apple-Journal discoverability trap.</td>
+        <td><span class="verdict v-now">Now</span></td></tr>
+      <tr><td><b>Year-in-Pixels calendar as a second view</b> (+ compact widget on Home)</td>
+        <td>Reuses the existing <code>--gh-*</code> heatmap CSS pattern, just remapped to 5 mood hues — cheap, and it's the one glance surface none of the other concepts provide.</td>
+        <td><span class="verdict v-now">Now</span></td></tr>
+      <tr><td><b>Cards density option</b></td>
+        <td>Nice lens for a slow re-read; not core to daily use. Ship once the River is proven out.</td>
+        <td><span class="verdict v-later">Later</span></td></tr>
+      <tr><td><b>Ledger density option</b></td>
+        <td>Only earns its place if journaling actually becomes a multiple-times-a-week terse habit — revisit after a month of real data.</td>
+        <td><span class="verdict v-later">Later</span></td></tr>
+      <tr><td><b>"On This Day" resurfacing</b></td>
+        <td>Needs real history to be worth anything — there isn't a year of it yet. Revisit once entries span a full year.</td>
+        <td><span class="verdict v-later">Later</span></td></tr>
+      <tr><td><b>Journal → goal linking</b></td>
+        <td>Schema only links journal to <code>project_id</code>, not <code>goal_id</code> directly — today an entry can reach a goal only by way of a project. Flagging for Edith/the owner rather than changing the shared schema myself.</td>
+        <td><span class="verdict v-open">Open question</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="section-lede">All of this stays inside the existing static SPA — Python stdlib server, read-only
+  <code>sqlite3</code> connection per GET, one validated write path per mutation. No new architecture, no new
+  dependency, no rebuild — just the increment the app was already scoped for.</p>
+</section>
+
+<div class="footer">Mira · design engineering · standalone review file, vanilla HTML/CSS/JS, no external dependencies.
+Related: <a href="./Reading-Experience-Design-Options.html">Reading Experience</a> · <a href="./Goals-Section-Design-Options.html">Goals Section</a> · <a href="./Nested-Folder-Navigation-Design-Options.html">Nested Folder Navigation</a> — same review-doc format, in case it's useful to skim more than one in one sitting.</div>
+</div>
+
+<script>
+/* ---------- tabs ---------- */
+const tabs = document.querySelectorAll('nav.tabs button');
+const panels = document.querySelectorAll('.panel');
+function selectTab(id){
+  const t = [...tabs].find(x => x.dataset.tab === id);
+  if (!t) return;
+  tabs.forEach(x => x.setAttribute('aria-selected', String(x === t)));
+  panels.forEach(p => { if (p.id === id) p.setAttribute('data-active',''); else p.removeAttribute('data-active'); });
+}
+tabs.forEach(t => t.addEventListener('click', () => { selectTab(t.dataset.tab); history.replaceState(null, '', '#' + t.dataset.tab); }));
+// Deep-linkable tabs — open straight to e.g. #river or #calendar.
+if (location.hash) selectTab(location.hash.slice(1));
+
+/* ---------- appearance harness ---------- */
+(function(){
+  const KEY = 'mira-journal-mockup-theme';
+  const btns = document.querySelectorAll('.appearance-ctl button');
+  function apply(mode){
+    document.documentElement.classList.remove('theme-dark','theme-light');
+    if (mode === 'dark') document.documentElement.classList.add('theme-dark');
+    if (mode === 'light') document.documentElement.classList.add('theme-light');
+    btns.forEach(b => b.classList.toggle('active', b.dataset.theme === mode));
+    localStorage.setItem(KEY, mode);
+  }
+  btns.forEach(b => b.addEventListener('click', () => apply(b.dataset.theme)));
+  apply(new URLSearchParams(location.search).get('theme') || localStorage.getItem(KEY) || 'auto');
+})();
+
+/* ============================================================
+   Shared dataset — real rows verbatim from Data/brain.db, plus
+   clearly-flagged illustrative rows for density. Not real disclosures.
+   ============================================================ */
+const ENTRIES = [
+  { id:5, date:'2026-07-08', title:null, content:'Ran 3 kms in ~30 mins but also ate unhealthy', mood:'good', tags:['exercise','nutrition'], real:true },
+  { id:4, date:'2026-07-06', title:null, content:'Ate unhealthy at dinner', mood:'neutral', tags:['health','physique','nutrition'], real:true },
+  { id:3, date:'2026-07-05', title:null, content:'Trekked ~5.5km over 2 hours. Good activity day, but ate sweet/unhealthy food afterward.', mood:null, tags:['fitness','trekking','diet-slip'], real:true },
+  { id:2, date:'2026-07-05', title:'Building out Edith and the team', content:'Spent today setting up my personal AI system. I renamed my orchestrator from Jarvis to Edith — she runs the team and never does the work herself, she just routes it to the right person. The two founding members are in place: Nolan handles people and hiring, and Sage does the research so we never hire a caricature. We also stood up my brain: a single database that now holds my goals, projects, tasks, daily journal, and meeting and CRM notes, with full-text search across all of it.', mood:'great', tags:['edith','team','brain','setup','hiring'], real:true, project:'Brain — personal AI orchestrator' },
+  { id:'i1', date:'2026-04-08', title:null, content:'Sent out four applications today, all 0→1 AI PM roles. No replies yet — trying not to refresh my inbox every ten minutes.', mood:'neutral', tags:['job-search','ai-pm'], real:false },
+  { id:'i2', date:'2026-04-22', title:null, content:'Rough week. Kept the workout streak going anyway — that’s the one thing that still feels in my control right now.', mood:'low', tags:['breakup','recovery'], real:false },
+  { id:'i3', date:'2026-05-02', title:null, content:'Recorded myself doing the 5-minute pitch again. Fewer filler words than last time. Small win.', mood:'good', tags:['speaking','practice'], real:false },
+  { id:'i4', date:'2026-05-14', title:'First real interview loop', content:'Got a callback from the eval-tooling startup. Loop is three rounds — product sense, a build exercise, and a founder chat. Nervous but ready.', mood:'great', tags:['ai-pm','interview'], real:false },
+  { id:'i5', date:'2026-05-30', title:null, content:'Missed the gym three days in a row. Back at it tomorrow — no drama, just start again.', mood:'neutral', tags:['physique','gym'], real:false },
+  { id:'i6', date:'2026-06-03', title:null, content:'Good dinner with old friends tonight. First time in a while I wasn’t thinking about work the whole night.', mood:'good', tags:['gratitude','friends'], real:false },
+  { id:'i7', date:'2026-06-10', title:null, content:'Saw a photo I wasn’t ready for. Took the rest of the evening off — long walk instead of doomscrolling.', mood:'rough', tags:['breakup','recovery'], real:false },
+  { id:'i8', date:'2026-06-18', title:'Offer talk', content:'Recruiter mentioned a number today. Not signing anything yet, but it’s the first time this whole search has felt real.', mood:'good', tags:['ai-pm','offer'], real:false },
+  { id:'i9', date:'2026-06-25', title:null, content:'Gave the actual talk today, not just a practice run. Voice barely shook. Three months of drilling the pitch actually showed.', mood:'great', tags:['speaking','milestone'], real:false },
+  { id:'i10', date:'2026-07-01', title:'Increment 2 shipped', content:'Tasks browser and the command palette are live now. Feels like the system is finally catching up to how I actually think.', mood:'good', tags:['brain','edith','build'], real:false },
+  { id:'i11', date:'2026-07-03', title:null, content:'Ate fine today, no run though. Rest day, intentional.', mood:'neutral', tags:['physique','nutrition'], real:false },
+];
+const SORTED = ENTRIES.slice().sort((a,b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)));
+
+const MOOD_META = {
+  great:  { label:'Great',   v:'var(--mood-great)'   },
+  good:   { label:'Good',    v:'var(--mood-good)'    },
+  neutral:{ label:'Neutral', v:'var(--mood-neutral)' },
+  low:    { label:'Low',     v:'var(--mood-low)'     },
+  rough:  { label:'Rough',   v:'var(--mood-rough)'   },
+};
+function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function moodDotStyle(mood){ return mood ? `background:${MOOD_META[mood].v}` : `background:none;border:1.5px dashed var(--border-strong)`; }
+function fmtDate(d){ const dt = new Date(d+'T00:00:00'); return dt.toLocaleDateString('en-US',{month:'short',day:'numeric'}); }
+function monthLabel(d){ const dt = new Date(d+'T00:00:00'); return dt.toLocaleDateString('en-US',{month:'long',year:'numeric'}).toUpperCase(); }
+
+/* ---------- River ---------- */
+function buildRiver(){
+  const root = document.getElementById('river-mock');
+  let html = '', lastMonth = null;
+  SORTED.forEach(e => {
+    const m = monthLabel(e.date);
+    if (m !== lastMonth){
+      if (lastMonth !== null) html += '</div>';
+      html += `<div class="river-month">${m}</div><div class="river-body">`;
+      lastMonth = m;
+    }
+    const heading = e.title
+      ? `<div class="river-top"><span class="river-date">${fmtDate(e.date)}</span><span class="river-title">${esc(e.title)}</span></div><div class="river-quote">${esc(e.content)}</div>`
+      : `<div class="river-top"><span class="river-date">${fmtDate(e.date)}</span></div><div class="river-quote as-title">${esc(e.content)}</div>`;
+    const tags = e.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
+    const proj = e.project ? `<a class="projchip" href="#" onclick="return false">${esc(e.project)}</a>` : '';
+    html += `<div class="river-row">
+      <div class="river-rail"><span class="river-dot" style="${moodDotStyle(e.mood)}"></span></div>
+      <div class="river-main">${heading}<div class="river-tagrow">${proj}${tags}</div></div>
+    </div>`;
+  });
+  html += '</div>';
+  root.innerHTML = html;
+}
+buildRiver();
+
+/* ---------- On This Day ---------- */
+(function(){
+  const anchor = ENTRIES.find(e => e.id === 'i1'); // 2026-04-08, exactly 3 months before Jul 8
+  document.getElementById('onthisday-slot').innerHTML = `
+    <div class="onthisday">
+      <div class="onthisday-badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></svg></div>
+      <div>
+        <div class="onthisday-eyebrow">On this day · 3 months ago</div>
+        <div class="onthisday-txt"><b>${fmtDate(anchor.date)}, 2026</b> — ${esc(anchor.content)}</div>
+      </div>
+    </div>`;
+})();
+
+/* ---------- Year in Pixels ---------- */
+function seededRand(seed){ let s = seed % 2147483647; if (s <= 0) s += 2147483646;
+  return function(){ s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
+const rand = seededRand(42);
+const WEIGHTS = [['great',.15],['good',.35],['neutral',.25],['low',.15],['rough',.10]];
+function pickMood(){ const r = rand(); let acc = 0; for (const [m,w] of WEIGHTS){ acc += w; if (r <= acc) return m; } return 'neutral'; }
+const YIP = {};
+// Local-calendar-date key, not toISOString() — avoids a UTC-offset day-shift
+// in timezones ahead of UTC (toISOString() converts to UTC first).
+function ymd(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+(function(){
+  const start = new Date(2026, 3, 1), end = new Date(2026, 6, 8); // Apr 1 – Jul 8, local
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate()+1)){
+    const key = ymd(d);
+    if (rand() < 0.55) YIP[key] = pickMood();
+  }
+  YIP['2026-07-08'] = 'good'; YIP['2026-07-06'] = 'neutral'; YIP['2026-07-05'] = 'great';
+})();
+const REAL_DATES = new Set(['2026-07-08','2026-07-06','2026-07-05']);
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function daysInMonth(y,m){ return new Date(y, m+1, 0).getDate(); }
+function buildYip(){
+  const root = document.getElementById('yip-grid');
+  let html = '';
+  for (let m = 0; m < 12; m++){
+    const dim = daysInMonth(2026, m);
+    html += `<div class="yip-row"><span class="yip-mlabel">${MONTHS[m]}</span>`;
+    for (let d = 1; d <= 31; d++){
+      if (d > dim){ html += `<span class="yip-cell blank"></span>`; continue; }
+      const key = `2026-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+      const mood = YIP[key];
+      const style = mood ? `background:${MOOD_META[mood].v}` : '';
+      const realCls = REAL_DATES.has(key) ? ' is-real' : '';
+      html += `<button class="yip-cell${realCls}" style="${style}" data-date="${key}" tabindex="0" aria-label="${key}${mood ? ', ' + MOOD_META[mood].label : ', not logged'}"></button>`;
+    }
+    html += `</div>`;
+  }
+  root.innerHTML = html;
+  root.querySelectorAll('.yip-cell:not(.blank)').forEach(cell => {
+    cell.addEventListener('click', () => showYipDetail(cell.dataset.date));
+  });
+}
+function showYipDetail(date){
+  const detail = document.getElementById('yip-detail');
+  const mood = YIP[date];
+  const entries = ENTRIES.filter(e => e.date === date);
+  const niceDate = new Date(date+'T00:00:00').toLocaleDateString('en-US',{weekday:'long', month:'long', day:'numeric'});
+  if (!mood){ detail.innerHTML = `<b>${niceDate}</b> — <span class="empty">not logged.</span>`; return; }
+  if (entries.length){
+    detail.innerHTML = `<b>${niceDate}</b> — ${entries.map(e => esc(e.content)).join('<br>')}`;
+  } else {
+    detail.innerHTML = `<b>${niceDate}</b> — logged as <b>${MOOD_META[mood].label}</b>. (Generated filler day — no entry text in this preview.)`;
+  }
+}
+buildYip();
+
+/* ---------- compact month calendar (Home-widget preview) ---------- */
+function buildMonthCal(){
+  const root = document.getElementById('monthcal-mock');
+  const y = 2026, m = 6; // July, 0-indexed
+  const first = new Date(y, m, 1);
+  const startPad = first.getDay();
+  const dim = daysInMonth(y, m);
+  let html = `<div class="monthcal-head">July 2026</div><div class="monthcal-grid">`;
+  ['S','M','T','W','T','F','S'].forEach(d => html += `<div class="monthcal-dow">${d}</div>`);
+  for (let i = 0; i < startPad; i++) html += `<div class="monthcal-day blank"></div>`;
+  for (let d = 1; d <= dim; d++){
+    const key = `2026-07-${String(d).padStart(2,'0')}`;
+    const mood = YIP[key];
+    const isToday = d === 8;
+    html += `<div class="monthcal-day${isToday ? ' today' : ''}">${d}${mood ? `<span class="dot" style="background:${MOOD_META[mood].v}"></span>` : ''}</div>`;
+  }
+  root.innerHTML = html;
+}
+buildMonthCal();
+
+/* ---------- Cards & Ledger switcher ---------- */
+function moodBarColor(mood){ return mood ? MOOD_META[mood].v : 'var(--border-strong)'; }
+function renderCards(){
+  // Auto-title from the first sentence, Craft/Notion-style — but only when
+  // there's more content after it. A one-sentence entry (most of the real
+  // rows) would otherwise show the exact same line twice: once as the
+  // "title" and again as the body.
+  return `<div class="jcard-grid">` + SORTED.map(e => {
+    const firstSentence = e.content.split(/(?<=[.!?])\s/)[0];
+    const rest = e.content.slice(firstSentence.length).trim();
+    const title = e.title || (rest ? firstSentence : null);
+    const body = e.title ? e.content : (rest || e.content);
+    return `
+    <div class="jcard">
+      <div style="position:absolute;inset:0 auto 0 0;width:3px;background:${moodBarColor(e.mood)}"></div>
+      <div class="jcard-date">${fmtDate(e.date)}</div>
+      ${title ? `<div class="jcard-title">${esc(title)}</div>` : ''}
+      <div class="jcard-body"${title ? '' : ' style="margin-top:8px;color:var(--foreground);font-size:12.5px;"'}>${esc(body)}</div>
+      <div class="jcard-tags">${e.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    </div>`;
+  }).join('') + `</div>`;
+}
+function renderLedger(){
+  return `<div class="ledger">` + SORTED.map((e,i) => `
+    <div class="ledger-row" data-i="${i}">
+      <span class="mdot" style="${moodDotStyle(e.mood)}"></span>
+      <span class="ledger-date">${fmtDate(e.date)}</span>
+      <span class="ledger-txt">${esc(e.title ? e.title + ' — ' + e.content : e.content)}</span>
+      <span class="ledger-tags">${e.tags.map(t => '#'+t).join(' ')}</span>
+      <svg class="ledger-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+    </div>
+    <div class="ledger-detail" data-d="${i}">${esc(e.content)}</div>`).join('') + `</div>`;
+}
+function wireLedger(){
+  document.querySelectorAll('.ledger-row').forEach(row => {
+    row.addEventListener('click', () => {
+      row.classList.toggle('open');
+      document.querySelector(`.ledger-detail[data-d="${row.dataset.i}"]`).classList.toggle('open');
+    });
+  });
+}
+function paintLens(mode){
+  const mount = document.getElementById('lens-mount');
+  mount.innerHTML = mode === 'cards' ? renderCards() : renderLedger();
+  if (mode === 'ledger') wireLedger();
+}
+document.querySelectorAll('[data-group="lens"] button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-group="lens"] button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    paintLens(btn.dataset.val);
+  });
+});
+paintLens('cards');
+
+/* ---------- composer mood picker (visual only) ---------- */
+document.querySelectorAll('.mood-pick').forEach(btn => {
+  btn.addEventListener('click', () => {
+    btn.closest('.composer-moods').querySelectorAll('.mood-pick').forEach(b => b.classList.remove('sel'));
+    btn.classList.add('sel');
+  });
+});
+</script>
+</body>
+</html>

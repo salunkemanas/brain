@@ -48,6 +48,17 @@
      a borrowed, universally-recognized running-app color, not the goal-type hue. */
   --mileage-orange: #fc5200;
 
+  /* Journal mood ramp — a 5-step valence scale (Daylio's "Year in Pixels"
+     move) distinct from the 3-bucket .mood-* chip below (great/good share
+     green, low/rough share amber — fine for one inline pill, not enough
+     signal for a glance surface like the calendar). References the same
+     themed hue tokens above, so it re-resolves correctly per theme for free. */
+  --mood-great:   var(--green-11);
+  --mood-good:    color-mix(in srgb, var(--green-9) 62%, var(--surface-active));
+  --mood-neutral: var(--slate-8);
+  --mood-low:     var(--amber-9);
+  --mood-rough:   var(--red-9);
+
   --font-sans: "Inter", "Inter var", -apple-system, BlinkMacSystemFont, "SF Pro Text",
                ui-sans-serif, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
@@ -1141,4 +1152,99 @@ button.act-row.linkable:hover .avatar.act-av { box-shadow: 0 0 0 3px var(--surfa
 @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) {
   .form-overlay, .form-panel, .toast { transition: none !important; }
+}
+
+/* ============================ Journal ================================
+   Always-on composer + a River (timeline) / Year-in-Pixels (mood calendar)
+   view switcher over one dataset — see Owner's Inbox/Journal-Page-Design-
+   Options.html for the research this shipped from. .mood/.mood-* pill chips
+   above stay as-is for inline use; .mdot is the plain colored-dot atom the
+   River rail and calendar cells use, off the 5-step --mood-* ramp. */
+.mdot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
+
+/* ---- Composer — Craft/Notion's "writing starts where you're already
+   looking," not a New Entry modal. Reuses .field-input's textarea language
+   but unwrapped (no field label chrome) since the mood row IS the label. */
+.composer { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-xl); box-shadow: var(--shadow-card); padding: 14px 16px; margin-bottom: 18px; }
+.composer-moods { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; }
+.composer-moods-label { font-size: 11px; color: var(--faint); margin-right: 2px; }
+.mood-pick { appearance: none; -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; transition: transform var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+.mood-pick:hover { transform: scale(1.12); }
+.mood-pick.sel { border-color: var(--foreground); transform: scale(1.15); }
+.mood-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.composer-input { width: 100%; border: none; background: none; font-family: inherit; font-size: 14px; line-height: 1.55; color: var(--foreground); resize: none; min-height: 40px; display: block; }
+.composer-input:focus { outline: none; }
+.composer-input::placeholder { color: var(--faint); }
+.composer-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 11px; border-top: 1px solid var(--separator); flex-wrap: wrap; }
+.composer-tags { flex: 1; min-width: 140px; max-width: 260px; font-family: inherit; font-size: 12px; color: var(--muted); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; }
+.composer-tags::placeholder { color: var(--faint); }
+.composer-tags:focus { outline: none; border-color: var(--accent-6); }
+.composer-proj { font-family: inherit; font-size: 12px; color: var(--muted); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 999px; padding: 5px 10px; cursor: pointer; }
+.composer-proj:focus { outline: none; border-color: var(--accent-6); }
+
+/* ---- Toolbar additions: view switcher + mood filter (reuse .seg/.toolbar) */
+.jr-projchip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 550; color: var(--primary-text); background: var(--selected); padding: 3px 9px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; transition: background var(--dur) var(--ease); }
+.jr-projchip:hover { background: var(--accent-5); }
+.jr-projchip .ic { width: 11px; height: 11px; }
+
+/* ---- River — month-grouped timeline. Same rail-with-avatar geometry as
+   .act-list, with a mood-colored .mdot standing in for the actor avatar. */
+.river { border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--surface); box-shadow: var(--shadow-card); overflow: hidden; }
+.river-month { padding: 10px 16px 8px; font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); background: var(--bg-subtle); border-bottom: 1px solid var(--separator); position: sticky; top: 0; z-index: 1; }
+.river-month:not(:first-child) { border-top: 1px solid var(--separator); }
+.river-body { position: relative; }
+.river-body::before { content: ""; position: absolute; left: 27px; top: 2px; bottom: 2px; width: 1.5px; background: var(--separator); }
+.river-row { display: flex; gap: 12px; padding: 12px 16px 12px 0; border-bottom: 1px solid var(--separator); position: relative; width: 100%; text-align: left; font-family: inherit; color: inherit; background: none; border-left: none; border-right: none; border-top: none; cursor: default; transition: background 80ms var(--ease); }
+.river-row:last-child { border-bottom: none; }
+.river-row:hover { background: var(--surface-hover); }
+.river-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.river-rail { width: 27px; flex: none; display: flex; justify-content: center; padding-top: 4px; position: relative; z-index: 1; }
+.river-dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface); }
+button.river-row:hover .river-dot { box-shadow: 0 0 0 3px var(--surface-hover); }
+.river-main { flex: 1; min-width: 0; }
+.river-top { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+.river-date { font-size: 11px; color: var(--faint); font-weight: 650; font-variant-numeric: tabular-nums; }
+.river-title { font-size: 13px; font-weight: 620; letter-spacing: -.008em; }
+.river-quote { font-size: 13.5px; line-height: 1.55; color: var(--foreground); margin-top: 3px; max-width: 68ch; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.river-quote.as-title { font-weight: 560; }
+.river-tagrow { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
+
+/* ---- Year in Pixels — a full-year mood grid, 12 month-rows × up to 31
+   days. Same "invisible until real signal" rule as the fitness .gh-cell
+   heatmap, just 5 mood hues instead of 1-hue intensity — deliberately a
+   different shape (month rows, not week columns) so it doesn't get
+   confused with that other card at a glance. */
+.yip-wrap { border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--surface); padding: 16px 18px; box-shadow: var(--shadow-card); }
+.yip-row { display: grid; grid-template-columns: 34px repeat(31, 1fr); gap: 3px; align-items: center; margin-bottom: 3px; }
+.yip-mlabel { font-size: 10px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .02em; }
+.yip-cell { appearance: none; -webkit-appearance: none; font: inherit; color: inherit; display: block; width: 100%; border: none; padding: 0; aspect-ratio: 1; min-width: 7px; border-radius: 3px; background: var(--surface-active); cursor: pointer; transition: transform 90ms var(--ease), outline-color 90ms var(--ease); }
+.yip-cell:hover, .yip-cell:focus-visible { transform: scale(1.4); outline: 1.5px solid var(--border-strong); outline-offset: 1px; z-index: 1; position: relative; }
+.yip-cell.blank { visibility: hidden; cursor: default; }
+.yip-legend { display: flex; align-items: center; gap: 14px; margin-top: 14px; flex-wrap: wrap; font-size: 11px; color: var(--muted); padding-top: 12px; border-top: 1px solid var(--separator); }
+.yip-legend .sw { width: 9px; height: 9px; border-radius: 3px; display: inline-block; margin-right: 5px; vertical-align: -1px; }
+.yip-detail { margin-top: 12px; padding: 11px 13px; border-radius: var(--r-md); background: var(--bg-subtle); font-size: 12.5px; color: var(--muted); line-height: 1.55; min-height: 18px; cursor: default; }
+.yip-detail b { color: var(--foreground); }
+.yip-detail .yip-entry { display: block; }
+.yip-detail .yip-entry + .yip-entry { margin-top: 4px; }
+.yip-detail button.yip-entry { background: none; border: none; font: inherit; color: var(--muted); text-align: left; padding: 0; cursor: pointer; }
+.yip-detail button.yip-entry:hover { color: var(--foreground); text-decoration: underline; }
+
+/* Hover/focus popup — same floating-surface language as .chart-tip (hairline
+   border, --shadow-pop), fixed-positioned off the cell's own viewport rect
+   so it reads correctly regardless of page scroll. Opacity/transform only. */
+.yip-tip {
+  position: fixed; z-index: 65; pointer-events: none; max-width: 240px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop); padding: 8px 10px;
+  opacity: 0; transform: translateY(2px); transition: opacity 100ms var(--ease), transform 100ms var(--ease);
+}
+.yip-tip.show { opacity: 1; transform: none; }
+.yip-tip-date { font-size: 11px; font-weight: 650; color: var(--foreground); margin-bottom: 4px; }
+.yip-tip-row { display: flex; align-items: baseline; gap: 6px; }
+.yip-tip-row + .yip-tip-row { margin-top: 4px; }
+.yip-tip-mood { flex: none; font-weight: 650; font-size: 10.5px; }
+.yip-tip-txt { min-width: 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+@media (prefers-reduced-motion: reduce) {
+  .river-row, .yip-cell, .mood-pick, .yip-tip { transition: none !important; }
 }

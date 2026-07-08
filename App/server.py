@@ -5,9 +5,10 @@ Brain — a local browser + light editor for the owner's knowledge base (Data/br
 Stack: Python stdlib only (http.server + sqlite3). No dependencies, no build step.
 Reads open the DB READ-ONLY via a `file:...?mode=ro` URI, per-request, so the UI
 always reflects the latest on-disk state even while another process (Edith) writes.
-Writes (currently: task create/update/delete, and goal-folder doc edits, from
-the UI) go through a small, explicit set of endpoints below — never ad-hoc SQL
-from the frontend — each one validated, and each one appended to `activity_log`
+Writes (currently: task create/update/delete, journal entry create, and
+goal-folder doc edits, from the UI) go through a small, explicit set of
+endpoints below — never ad-hoc SQL from the frontend — each one validated,
+and each one appended to `activity_log`
 as `actor='owner'` so the app's own edits show up in the same timeline as
 Edith's.
 
@@ -252,6 +253,54 @@ def delete_task(conn, tid):
     return {"deleted": tid}
 
 
+# ---------------------------------------------------------------------------
+# Write layer — journal. Create only for now (the app's Journal page is a
+# capture + browse surface, not an editor); the schema's own CHECK constraint
+# on mood is the backstop, but we validate first for a clean 4xx instead of a
+# raw IntegrityError string reaching the toast.
+# ---------------------------------------------------------------------------
+JOURNAL_MOODS = {"great", "good", "neutral", "low", "rough"}
+
+
+def _journal_row(conn, jid):
+    r = conn.execute(f"""
+        SELECT {JOURNAL_COLS} FROM journal_entries j
+        LEFT JOIN projects p ON p.id = j.project_id WHERE j.id = ?""", (jid,)).fetchone()
+    return dict(r) if r else None
+
+
+def create_journal_entry(conn, body):
+    content = (body.get("content") or "").strip()
+    if not content:
+        raise ApiError(400, "Entry can’t be empty.")
+    mood = (body.get("mood") or "").strip() or None
+    if mood and mood not in JOURNAL_MOODS:
+        raise ApiError(400, f"Invalid mood: {mood}")
+    title = (body.get("title") or "").strip() or None
+    tags = (body.get("tags") or "").strip() or None
+    entry_date = (body.get("entry_date") or "").strip() or None
+    raw_pid = body.get("project_id")
+    project_id = int(raw_pid) if raw_pid else None
+    try:
+        if entry_date:
+            cur = conn.execute("""
+                INSERT INTO journal_entries (entry_date, title, content, mood, tags, project_id)
+                VALUES (?,?,?,?,?,?)
+            """, (entry_date, title, content, mood, tags, project_id))
+        else:
+            # Omit entirely so the column's own DEFAULT (date('now','localtime')) applies.
+            cur = conn.execute("""
+                INSERT INTO journal_entries (title, content, mood, tags, project_id)
+                VALUES (?,?,?,?,?)
+            """, (title, content, mood, tags, project_id))
+    except sqlite3.IntegrityError as e:
+        raise ApiError(400, f"Couldn’t save entry: {e}")
+    jid = cur.lastrowid
+    log_activity(conn, actor="owner", action="journal_entry.create", object_type="journal_entry",
+                 object_id=jid, object_label=(title or content[:60]), source="app:ui")
+    return _journal_row(conn, jid)
+
+
 def q_recent_journal(conn, limit=4):
     return rows(conn, """
         SELECT id, entry_date, title, content, mood, tags
@@ -259,6 +308,22 @@ def q_recent_journal(conn, limit=4):
         ORDER BY date(entry_date) DESC, datetime(created_at) DESC
         LIMIT ?
     """, (limit,))
+
+
+JOURNAL_COLS = """j.id, j.entry_date, j.title, j.content, j.mood, j.tags, j.project_id,
+                   j.created_at, j.updated_at, p.name AS project_name"""
+
+
+def q_journal(conn):
+    # Full set, like q_all_tasks — the client filters by mood/tag/text and
+    # switches view (River / Year in Pixels) instantly over local reads. No
+    # server-side filtering to keep: single-user, a few hundred rows at most.
+    return rows(conn, f"""
+        SELECT {JOURNAL_COLS}
+        FROM journal_entries j
+        LEFT JOIN projects p ON p.id = j.project_id
+        ORDER BY date(j.entry_date) DESC, datetime(j.created_at) DESC
+    """)
 
 
 def q_upcoming_meetings(conn, limit=5):
@@ -702,6 +767,10 @@ def tasks_view(conn, params):
     return {"tasks": q_all_tasks(conn)}
 
 
+def journal_view(conn, params):
+    return {"entries": q_journal(conn)}
+
+
 def task_options_view(conn, params):
     return q_task_options(conn)
 
@@ -772,6 +841,7 @@ ROUTES = {
     "/api/dashboard":     dashboard,
     "/api/tasks":         tasks_view,
     "/api/task_options":  task_options_view,  # project/goal id+name lists for the task form
+    "/api/journal":       journal_view,  # full entry set — client filters/groups locally
     "/api/goals":         goals_view,    # adaptive typed progress per goal
     "/api/goal":          goal_view,     # one goal + milestones/checkins/tasks/project/docs
     "/api/goal/doc":      goal_doc_view, # markdown from the goal's folder (traversal-guarded)
@@ -786,6 +856,7 @@ WRITE_ROUTES = {
     ("POST",   "/api/tasks"): lambda conn, params, body: create_task(conn, body),
     ("PATCH",  "/api/tasks"): lambda conn, params, body: patch_task(conn, _id_param(params), body),
     ("DELETE", "/api/tasks"): lambda conn, params, body: delete_task(conn, _id_param(params)),
+    ("POST",   "/api/journal"): lambda conn, params, body: create_journal_entry(conn, body),
     ("PUT",    "/api/goal/doc"): lambda conn, params, body: write_goal_doc(
         conn, _id_param(params), (params.get("file") or [""])[0], body.get("markdown")),
 }

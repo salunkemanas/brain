@@ -54,7 +54,7 @@ const NAV = [
   { id: "home",     label: "Today",    icon: "home",     ready: true },
   { id: "tasks",    label: "Tasks",    icon: "check",    ready: true },
   { id: "activity", label: "Activity", icon: "activity", ready: true },
-  { id: "journal",  label: "Journal",  icon: "journal",  ready: false },
+  { id: "journal",  label: "Journal",  icon: "journal",  ready: true },
   { id: "projects", label: "Projects", icon: "project", ready: false },
   { id: "goals",    label: "Goals",    icon: "goal",    ready: true },
   { id: "meetings", label: "Meetings", icon: "meeting", ready: false },
@@ -818,6 +818,343 @@ VIEWS.goals = {
     const btn = wrap.querySelector("#gd-refresh");
     if (btn && g.id != null) btn.onclick = () => this.paintDetail($("#view"), g.id);
     return h;
+  },
+};
+
+/* ======================================================================
+   VIEW: Journal — an always-on composer + a River (month-grouped timeline)
+   / Year in Pixels (mood calendar) switcher over one dataset. Ships from
+   Owner's Inbox/Journal-Page-Design-Options.html — River is the default,
+   recommended primary view; the calendar is the glance layer.
+   ====================================================================== */
+const JOURNAL_MOODS = ["great", "good", "neutral", "low", "rough"];
+const MOOD_LABEL = { great: "Great", good: "Good", neutral: "Neutral", low: "Low", rough: "Rough" };
+function moodDotStyle(mood) {
+  return mood ? `background:var(--mood-${mood})` : "background:none;border:1.5px dashed var(--border-strong)";
+}
+function journalMonthLabel(iso) {
+  return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "long", year: "numeric" }).toUpperCase();
+}
+
+VIEWS.journal = {
+  state: { view: "river", mood: "", filter: "" },
+  draft: { mood: null, text: "", tags: "" },
+  all: [], projects: [], _optsLoaded: false,
+
+  async render(root) {
+    root.innerHTML = `<div class="skeleton" style="height:120px;border-radius:10px"></div>`;
+    let data;
+    try { data = await api("/api/journal"); }
+    catch (e) {
+      root.innerHTML = "";
+      root.appendChild(pageHead({ eyebrow: "Workspace", title: "Journal" }));
+      root.appendChild(el("div", "card", emptyState("spark", "Couldn’t read the database", e.message)));
+      return;
+    }
+    this.all = data.entries;
+    root.innerHTML = "";
+    root.appendChild(pageHead({
+      eyebrow: "Workspace", title: "Journal",
+      date: this.all.length ? `${this.all.length} entr${this.all.length === 1 ? "y" : "ies"}` : "Daily reflections, at a glance and in the moment",
+    }));
+    root.appendChild(this.composer());
+    this.toolbarSlot = el("div");
+    root.appendChild(this.toolbarSlot);
+    this.repaintToolbar();
+    this.body = el("div");
+    root.appendChild(this.body);
+    this.paint();
+    // Best-effort project list for the composer's optional link picker — the
+    // composer still works fine (minus that one field) if this fails.
+    if (!this._optsLoaded) {
+      api("/api/task_options")
+        .then(o => { this.projects = o.projects || []; this._optsLoaded = true; this.refreshComposerProjects(); })
+        .catch(() => {});
+    } else {
+      this.refreshComposerProjects();
+    }
+  },
+
+  /* ---- Composer: writing starts where you're already looking, Craft/
+     Notion's daily-note move — not a "New Entry" modal. Draft state lives
+     on the view object (not just the DOM) so a window-focus refresh or the
+     page's own Refresh button never silently discards in-progress text. ---- */
+  composer() {
+    const wrap = el("div", "composer");
+    const moodBtns = JOURNAL_MOODS.map(m =>
+      `<button type="button" class="mood-pick${this.draft.mood === m ? " sel" : ""}" data-mood="${m}"
+        style="background:var(--mood-${m})" title="${MOOD_LABEL[m]}" aria-label="${MOOD_LABEL[m]}"
+        aria-pressed="${this.draft.mood === m}"></button>`).join("");
+    const noMoodBtn = `<button type="button" class="mood-pick${this.draft.mood == null ? " sel" : ""}" data-mood=""
+      title="No mood" aria-label="No mood" aria-pressed="${this.draft.mood == null}"
+      style="background:none;border:1.5px dashed var(--border-strong);"></button>`;
+    wrap.innerHTML = `
+      <div class="composer-moods">
+        <span class="composer-moods-label">Mood</span>${moodBtns}${noMoodBtn}
+      </div>
+      <textarea class="composer-input" placeholder="What’s going on today? (⌘⏎ to save)" rows="2"></textarea>
+      <div class="composer-foot">
+        <input class="composer-tags" placeholder="tags, comma-separated">
+        <select class="composer-proj"><option value="">No project</option></select>
+        <button class="btn btn-primary" id="jr-save" style="margin-left:auto;">${icon("send")}Save entry</button>
+      </div>`;
+    const ta = wrap.querySelector(".composer-input");
+    const tagsInp = wrap.querySelector(".composer-tags");
+    ta.value = this.draft.text;
+    tagsInp.value = this.draft.tags;
+    ta.oninput = () => { this.draft.text = ta.value; };
+    tagsInp.oninput = () => { this.draft.tags = tagsInp.value; };
+    wrap.querySelectorAll(".mood-pick").forEach(b => {
+      b.onclick = () => {
+        this.draft.mood = b.dataset.mood || null;
+        wrap.querySelectorAll(".mood-pick").forEach(x => {
+          const sel = x === b;
+          x.classList.toggle("sel", sel);
+          x.setAttribute("aria-pressed", String(sel));
+        });
+      };
+    });
+    this._projSelect = wrap.querySelector(".composer-proj");
+    ta.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); this.save(wrap); }
+    });
+    wrap.querySelector("#jr-save").onclick = () => this.save(wrap);
+    return wrap;
+  },
+  refreshComposerProjects() {
+    if (!this._projSelect) return;
+    this._projSelect.innerHTML = `<option value="">No project</option>` +
+      this.projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+  },
+  async save(wrap) {
+    const ta = wrap.querySelector(".composer-input");
+    const tagsInp = wrap.querySelector(".composer-tags");
+    const text = ta.value.trim();
+    if (!text) { ta.focus(); return; }
+    const body = {
+      content: text,
+      mood: this.draft.mood || "",
+      tags: tagsInp.value.trim(),
+      project_id: this._projSelect && this._projSelect.value ? +this._projSelect.value : null,
+    };
+    const btn = wrap.querySelector("#jr-save");
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const saved = await apiWrite("/api/journal", "POST", body);
+      this.all.unshift(saved);
+      // Reset in place — no re-fetch, no lost scroll position, no lost focus.
+      this.draft = { mood: null, text: "", tags: "" };
+      ta.value = ""; tagsInp.value = "";
+      wrap.querySelectorAll(".mood-pick").forEach(x => { x.classList.remove("sel"); x.setAttribute("aria-pressed", "false"); });
+      if (this._projSelect) this._projSelect.value = "";
+      btn.disabled = false; btn.innerHTML = `${icon("send")}Save entry`;
+      this.paint();
+      toast.show("Entry saved", "success");
+    } catch (e) {
+      btn.disabled = false; btn.innerHTML = `${icon("send")}Save entry`;
+      toast.show(e.message, "error");
+    }
+  },
+
+  repaintToolbar() {
+    this.toolbarSlot.innerHTML = "";
+    this.toolbarSlot.appendChild(this.toolbar());
+  },
+  toolbar() {
+    const bar = el("div", "toolbar");
+    const viewSeg = el("div", "seg");
+    [["river", "River"], ["calendar", "Year in Pixels"]].forEach(([val, label]) => {
+      const b = el("button", null, label);
+      b.setAttribute("aria-pressed", String(this.state.view === val));
+      b.onclick = () => { this.state.view = val; this.repaintToolbar(); this.paint(); };
+      viewSeg.appendChild(b);
+    });
+    bar.appendChild(viewSeg);
+
+    if (this.state.view === "river") {
+      const moodSeg = el("div", "seg");
+      [["", "All moods"], ...JOURNAL_MOODS.map(m => [m, MOOD_LABEL[m]])].forEach(([val, label]) => {
+        const b = el("button", null, label);
+        b.setAttribute("aria-pressed", String(this.state.mood === val));
+        b.onclick = () => { this.state.mood = val; this.repaintToolbar(); this.paint(); };
+        moodSeg.appendChild(b);
+      });
+      bar.appendChild(moodSeg);
+
+      const input = el("input", "filter-input");
+      input.placeholder = "Filter by text or tag…";
+      input.value = this.state.filter;
+      input.oninput = () => { this.state.filter = input.value; this.paint(); };
+      bar.appendChild(input);
+    }
+    return bar;
+  },
+
+  paint() {
+    this.body.innerHTML = "";
+    if (!this.all.length) {
+      this.body.appendChild(el("div", "card", emptyState("journal", "No entries yet",
+        "Write your first entry above — it’ll show up here immediately.")));
+      return;
+    }
+    if (this.state.view === "calendar") {
+      this.body.appendChild(this.calendarView());
+      return;
+    }
+    let rows = this.all;
+    if (this.state.mood) rows = rows.filter(e => e.mood === this.state.mood);
+    const f = this.state.filter.trim().toLowerCase();
+    if (f) rows = rows.filter(e => (e.title || "").toLowerCase().includes(f) ||
+      (e.content || "").toLowerCase().includes(f) || (e.tags || "").toLowerCase().includes(f));
+    if (!rows.length) {
+      this.body.appendChild(el("div", "card", emptyState("journal", "No matching entries",
+        "Nothing matches this filter. Try a different mood, or clear the filter.")));
+      return;
+    }
+    this.body.appendChild(this.river(rows));
+  },
+
+  /* ---- River: month-grouped timeline, mood-colored rail dot standing in
+     for the Activity feed's actor avatar. Content is the headline when
+     there's no title (most real entries have none) — never "Untitled." ---- */
+  river(rows) {
+    const card = el("div", "river");
+    let lastMonth = null, bodyEl = null;
+    rows.forEach(e => {
+      const m = journalMonthLabel(e.entry_date);
+      if (m !== lastMonth) {
+        card.appendChild(el("div", "river-month", esc(m)));
+        bodyEl = el("div", "river-body");
+        card.appendChild(bodyEl);
+        lastMonth = m;
+      }
+      bodyEl.appendChild(this.riverRow(e));
+    });
+    return card;
+  },
+  riverRow(e) {
+    const row = el("div", "river-row");
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.title = "Open entry";
+    const tags = (e.tags || "").split(",").map(s => s.trim()).filter(Boolean);
+    const heading = e.title
+      ? `<div class="river-top"><span class="river-date">${esc(shortDate(e.entry_date))}</span><span class="river-title">${esc(e.title)}</span></div>
+         <div class="river-quote">${esc(e.content)}</div>`
+      : `<div class="river-top"><span class="river-date">${esc(shortDate(e.entry_date))}</span></div>
+         <div class="river-quote as-title">${esc(e.content)}</div>`;
+    row.innerHTML =
+      `<span class="river-rail"><span class="river-dot" style="${moodDotStyle(e.mood)}"></span></span>
+       <span class="river-main">${heading}
+         <div class="river-tagrow">
+           ${e.project_id ? `<button class="jr-projchip" data-pid="${e.project_id}">${icon("project", "ic")}${esc(e.project_name || "Project")}</button>` : ""}
+           ${tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}
+         </div>
+       </span>`;
+    row.onclick = () => peek.openRecord("journal", e.id);
+    row.onkeydown = (ev) => {
+      if (ev.target !== row) return; // let the nested project-chip button handle its own keys
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); peek.openRecord("journal", e.id); }
+    };
+    const projBtn = row.querySelector(".jr-projchip");
+    if (projBtn) projBtn.onclick = (ev) => { ev.stopPropagation(); peek.openRecord("project", +projBtn.dataset.pid); };
+    return row;
+  },
+
+  /* ---- Year in Pixels: a full-year mood grid, 12 month-rows × up to 31
+     days — Daylio's move, drawn with the app's own 5-step mood ramp. Real
+     entries only; a day with no logged mood reads as the same quiet
+     "nothing" as a not-yet-arrived future day, by design. ---- */
+  calendarView() {
+    const wrap = el("div", "yip-wrap");
+    const year = new Date().getFullYear();
+    const dayMood = this.moodByDate();
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let html = "";
+    for (let m = 0; m < 12; m++) {
+      const dim = new Date(year, m + 1, 0).getDate();
+      html += `<div class="yip-row"><span class="yip-mlabel">${MONTHS[m]}</span>`;
+      for (let d = 1; d <= 31; d++) {
+        if (d > dim) { html += `<span class="yip-cell blank"></span>`; continue; }
+        const key = `${year}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const mood = dayMood.get(key);
+        const style = mood ? `background:var(--mood-${mood})` : "";
+        html += `<button type="button" class="yip-cell" style="${style}" data-date="${key}"
+          aria-label="${key}${mood ? ", " + MOOD_LABEL[mood] : ", not logged"}"></button>`;
+      }
+      html += `</div>`;
+    }
+    const grid = el("div", null, html);
+    wrap.appendChild(grid);
+    const legend = el("div", "yip-legend");
+    legend.innerHTML = JOURNAL_MOODS.map(m => `<span><i class="sw" style="background:var(--mood-${m})"></i>${MOOD_LABEL[m]}</span>`).join("") +
+      `<span><i class="sw" style="background:var(--surface-active);border:1px solid var(--border);"></i>Not logged</span>`;
+    wrap.appendChild(legend);
+    const detail = el("div", "yip-detail", "Click a day to see what’s logged.");
+    wrap.appendChild(detail);
+
+    // Hover popup — a quick glance at the day's entries (mood + a truncated
+    // line each, e.g. "Ran 3 kms in ~30 mins but also ate unhealthy") without
+    // needing a click. Click still drives the persistent, clickable-into-peek
+    // panel below; this is the fast, ephemeral read on top of it. Wired on
+    // focus too (not just mouse), same content — cheap, and it means keyboard
+    // tabbing gets the same glance a hovering mouse does, not just click.
+    const tip = el("div", "yip-tip");
+    tip.setAttribute("aria-hidden", "true");
+    wrap.appendChild(tip);
+    grid.querySelectorAll(".yip-cell:not(.blank)").forEach(cell => {
+      cell.onclick = () => this.showDayDetail(cell.dataset.date, detail);
+      cell.addEventListener("mouseenter", () => this.showDayTip(cell, tip));
+      cell.addEventListener("mouseleave", () => tip.classList.remove("show"));
+      cell.addEventListener("focus", () => this.showDayTip(cell, tip));
+      cell.addEventListener("blur", () => tip.classList.remove("show"));
+    });
+    return wrap;
+  },
+  // Popup content + position for one cell — entries regardless of whether the
+  // cell itself carries a color (a moodless-only day still has real content
+  // worth surfacing on hover, it just doesn't tint the cell — see moodByDate).
+  showDayTip(cell, tip) {
+    const date = cell.dataset.date;
+    const entries = this.all.filter(e => e.entry_date === date);
+    if (!entries.length) { tip.classList.remove("show"); return; }
+    const nice = new Date(date + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const rows = entries.map(e => {
+      const moodBit = e.mood ? `<span class="yip-tip-mood" style="color:var(--mood-${e.mood})">${esc(MOOD_LABEL[e.mood])}</span>` : "";
+      return `<div class="yip-tip-row">${moodBit}<span class="yip-tip-txt">${esc(truncate(e.title || e.content, 72))}</span></div>`;
+    }).join("");
+    tip.innerHTML = `<div class="yip-tip-date">${esc(nice)}</div>${rows}`;
+    tip.classList.add("show");
+    // Fixed positioning off the cell's own viewport rect — centered above by
+    // default, flipped below if that would run off the top of the window.
+    const r = cell.getBoundingClientRect();
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+    let top = r.top - th - 8;
+    if (top < 8) top = r.bottom + 8;
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  },
+  // Last-entry-with-a-mood wins per day (ascending by created_at), so a
+  // same-day entry logged with no mood never blanks out an earlier one that
+  // had a real mood — matches the real Jul 5 case (two entries, one moodless).
+  moodByDate() {
+    const map = new Map();
+    this.all.slice()
+      .sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""))
+      .forEach(e => { if (e.mood) map.set(e.entry_date, e.mood); });
+    return map;
+  },
+  showDayDetail(date, detail) {
+    const entries = this.all.filter(e => e.entry_date === date);
+    const nice = new Date(date + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    if (!entries.length) { detail.innerHTML = `<b>${esc(nice)}</b> — not logged.`; return; }
+    detail.innerHTML = `<b>${esc(nice)}</b>` + entries.map(e =>
+      `<button type="button" class="yip-entry" data-id="${e.id}">${esc(truncate(e.title || e.content, 90))}</button>`).join("");
+    detail.querySelectorAll(".yip-entry").forEach(b => {
+      b.onclick = () => peek.openRecord("journal", +b.dataset.id);
+    });
   },
 };
 
@@ -2611,6 +2948,18 @@ else go("home");
     if (a === "tasks") go("tasks");
     else if (a === "activity") go("activity");
     else if (a === "goals") go("goals");
+    else if (a === "journal") {
+      go("journal");
+      if (b === "calendar") setTimeout(() => {
+        VIEWS.journal.state.view = "calendar"; VIEWS.journal.repaintToolbar(); VIEWS.journal.paint();
+        // Optional 3rd segment: a YYYY-MM-DD to simulate hovering that cell
+        // (real mouseenter dispatch — exercises the actual hover code path).
+        if (c) setTimeout(() => {
+          const cell = document.querySelector(`.yip-cell[data-date="${c}"]`);
+          if (cell) cell.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+        }, 80);
+      }, 150);
+    }
     else if (a === "goal") { current = "goals"; renderNav(); VIEWS.goals.openDetail(+b); if (c) VIEWS.goals.section = c; }
     else if (a === "peek") peek.openRecord(b, +c);
     else if (a === "newtask") { go("tasks"); setTimeout(() => taskForm.open(), 120); }
