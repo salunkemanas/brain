@@ -40,3 +40,13 @@ wheels/
 
 # Node modules (if needed)
 node_modules/
+
+# Workspace content — working/scratch space, kept out of version control
+Goals/
+Team/
+Project/
+Owner's Inbox/
+brain.ico
+
+# FUSE filesystem temp artifacts (open-file-handle leftovers on the mount)
+.fuse_hidden*
