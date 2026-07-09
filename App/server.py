@@ -750,6 +750,208 @@ def write_goal_doc(conn, gid, file, markdown):
     return {"file": file, "markdown": markdown}
 
 
+# --- Projects (portfolio) --------------------------------------------------
+# A project is the relational spine: goals/tasks/journal/meetings all carry an
+# optional project_id. This reads that structured index (read-only) and joins it
+# with per-project curation + narrative that live as markdown in
+# Projects/<folder>/case-study.md (frontmatter + prose) — the same DB-canonical +
+# folder-notes split the Goals section uses. Most projects are completed, so there
+# is deliberately no progress metric: the gallery leads with outcome + story, the
+# case study pulls real evidence (shipped work, collaborators, timeline) from the
+# relations. Mapping is by the file's own `id:` field, so folders can be named
+# anything and a rename on disk never breaks the link.
+
+PROJECTS_DIR = os.path.join(ROOT_DIR, "Projects")
+# Named cover palettes — mirrored in styles.css as .p-<name> gradient vars.
+PROJECT_COVERS = ("teal", "indigo", "amber", "violet", "green", "rose")
+PROJECT_COLS = ("id, name, status, description, start_date, target_date, end_date, "
+                "notes, created_at, updated_at")
+
+
+def _parse_frontmatter(text):
+    """Split a leading ---\\n … \\n--- block into (meta, body). Tiny, forgiving,
+    stdlib-only — not a full YAML parser: one `key: value` per line, first colon
+    wins (so values may contain ':', '::', parens, commas). Missing/!malformed
+    frontmatter just yields ({}, whole-text)."""
+    if not text.startswith("---"):
+        return {}, text
+    end = text.find("\n---", 3)
+    if end == -1:
+        return {}, text
+    head = text[3:end]
+    body = text[end + 4:].lstrip("\n")
+    meta = {}
+    for line in head.split("\n"):
+        s = line.strip()
+        if not s or s.startswith("#") or ":" not in s:
+            continue
+        k, v = s.split(":", 1)
+        meta[k.strip()] = v.strip()
+    return meta, body
+
+
+def _project_folders():
+    """project_id -> {folder, meta, body}, by scanning Projects/*/case-study.md
+    and reading each file's frontmatter `id`. A missing dir/file is fine."""
+    out = {}
+    try:
+        names = os.listdir(PROJECTS_DIR)
+    except OSError:
+        return out
+    for name in sorted(names):
+        if name.startswith("."):
+            continue
+        cs = os.path.join(PROJECTS_DIR, name, "case-study.md")
+        if not os.path.isfile(cs):
+            continue
+        try:
+            with open(cs, encoding="utf-8") as f:
+                meta, body = _parse_frontmatter(f.read())
+            pid = int(meta.get("id"))
+        except (OSError, TypeError, ValueError):
+            continue
+        out[pid] = {"folder": name, "meta": meta, "body": body}
+    return out
+
+
+def _split_list(v):
+    return [x.strip() for x in (v or "").split(",") if x.strip()]
+
+
+def _parse_people(v):
+    """'Edith (orchestrator), Mira (design engineer)' -> [{name, role}]."""
+    out = []
+    for chunk in (v or "").split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        m = re.match(r"^(.*?)\s*\((.*)\)\s*$", chunk)
+        out.append({"name": m.group(1).strip(), "role": m.group(2).strip()} if m
+                   else {"name": chunk, "role": None})
+    return out
+
+
+def _parse_links(v):
+    """'Label :: path ;; Label2 :: path2' -> [{label, path}]."""
+    out = []
+    for chunk in (v or "").split(";;"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "::" in chunk:
+            label, path = chunk.split("::", 1)
+            out.append({"label": label.strip(), "path": path.strip()})
+        else:
+            out.append({"label": chunk, "path": None})
+    return out
+
+
+def _project_year(p, meta):
+    if meta.get("year"):
+        return str(meta["year"]).strip()
+    for d in (p.get("end_date"), p.get("target_date"), p.get("start_date"), p.get("created_at")):
+        if d:
+            return str(d)[:4]
+    return ""
+
+
+def _project_meta(fm, p):
+    """The public curation payload for one project — from its case-study.md
+    frontmatter when present, else honest derived defaults (no fabricated
+    role/outcome; a stable cover keyed off the id so the gallery still looks
+    designed even before the owner writes anything)."""
+    pid = p["id"]
+    meta = (fm or {}).get("meta") or {}
+    cover = (meta.get("cover") or "").strip().lower()
+    if cover not in PROJECT_COVERS:
+        cover = PROJECT_COVERS[pid % len(PROJECT_COVERS)]
+    return {
+        "title": meta.get("title") or p["name"],
+        "headline": meta.get("headline") or "",
+        "kicker": meta.get("kicker") or "",
+        "role": meta.get("role") or "",
+        "timeframe": meta.get("timeframe") or "",
+        "status_label": meta.get("status_label") or "",
+        "stack": meta.get("stack") or "",
+        "outcome": meta.get("outcome") or "",
+        "tags": _split_list(meta.get("tags")),
+        "cover": cover,
+        "featured": str(meta.get("featured", "")).strip().lower() in ("true", "yes", "1"),
+        "year": _project_year(p, meta),
+        "has_case_study": bool(fm),
+    }
+
+
+def q_projects(conn):
+    """Gallery payload — every project + its curation meta + a light task
+    rollup (count only; shown as evidence, never as a progress bar)."""
+    projects = rows(conn, f"SELECT {PROJECT_COLS} FROM projects ORDER BY datetime(created_at) DESC")
+    folders = _project_folders()
+    counts = {r["project_id"]: r for r in rows(conn, """
+        SELECT project_id, COUNT(*) AS total, SUM(status='done') AS done
+        FROM tasks WHERE project_id IS NOT NULL GROUP BY project_id""")}
+    for p in projects:
+        p["meta"] = _project_meta(folders.get(p["id"]), p)
+        c = counts.get(p["id"]) or {}
+        p["tasks_total"] = c.get("total") or 0
+        p["tasks_done"] = c.get("done") or 0
+    # Newest-first baseline (query already), then a stable pass so featured leads.
+    projects.sort(key=lambda p: 0 if p["meta"]["featured"] else 1)
+    return projects
+
+
+def project_detail(conn, pid):
+    """Case-study payload — the project, its narrative body, and evidence pulled
+    from the relations: task rollup, collaborators, linked goal(s), and a
+    'how it unfolded' slice of the activity log for this project's objects."""
+    r = conn.execute(f"SELECT {PROJECT_COLS} FROM projects WHERE id=?", (pid,)).fetchone()
+    if not r:
+        return None
+    p = dict(r)
+    fm = _project_folders().get(pid)
+    p["meta"] = _project_meta(fm, p)
+    p["case_study"] = fm["body"] if fm else None
+
+    tc = conn.execute(
+        "SELECT COUNT(*) total, SUM(status='done') done FROM tasks WHERE project_id=?",
+        (pid,)).fetchone()
+    p["tasks_total"] = tc["total"] or 0
+    p["tasks_done"] = tc["done"] or 0
+
+    # Collaborators: curated list wins (the owner credits who built it); else the
+    # honest derived set — distinct task assignees on this project.
+    collab_raw = (fm or {}).get("meta", {}).get("collaborators") if fm else None
+    if collab_raw:
+        p["collaborators"] = _parse_people(collab_raw)
+    else:
+        p["collaborators"] = [{"name": x["assignee"], "role": None} for x in rows(conn,
+            "SELECT DISTINCT assignee FROM tasks WHERE project_id=? AND assignee IS NOT NULL "
+            "ORDER BY assignee", (pid,))]
+
+    p["links"] = _parse_links((fm or {}).get("meta", {}).get("links")) if fm else []
+
+    goals = rows(conn, "SELECT id, title, progress_type FROM goals WHERE project_id=?", (pid,))
+    for g in goals:
+        mc = conn.execute(
+            "SELECT COUNT(*) total, SUM(status='done') done FROM goal_milestones WHERE goal_id=?",
+            (g["id"],)).fetchone()
+        g["milestones_total"] = mc["total"] or 0
+        g["milestones_done"] = mc["done"] or 0
+    p["goals"] = goals
+
+    # Timeline: this project's own events + events for its linked tasks, newest first.
+    task_ids = [x["id"] for x in rows(conn, "SELECT id FROM tasks WHERE project_id=?", (pid,))]
+    events = rows(conn, """SELECT occurred_at, actor, action, object_type, object_label
+        FROM activity_log WHERE object_type='project' AND object_id=?""", (pid,))
+    if task_ids:
+        ph = ",".join("?" * len(task_ids))
+        events += rows(conn, f"""SELECT occurred_at, actor, action, object_type, object_label
+            FROM activity_log WHERE object_type='task' AND object_id IN ({ph})""", task_ids)
+    events.sort(key=lambda e: e["occurred_at"] or "", reverse=True)
+    p["timeline"] = events[:8]
+    return p
+
+
 # --- View endpoints (each takes (conn, params)) ----------------------------
 
 def dashboard(conn, params):
@@ -800,6 +1002,21 @@ def activity_view(conn, params):
     return out
 
 
+def projects_view(conn, params):
+    return {"projects": q_projects(conn)}
+
+
+def project_view(conn, params):
+    try:
+        pid = int((params.get("id") or ["0"])[0])
+    except ValueError:
+        pid = 0
+    p = project_detail(conn, pid)
+    if p is None:
+        return {"error": "not found"}
+    return {"project": p}
+
+
 def goals_view(conn, params):
     return {"goals": q_goals(conn)}
 
@@ -841,6 +1058,8 @@ ROUTES = {
     "/api/dashboard":     dashboard,
     "/api/tasks":         tasks_view,
     "/api/task_options":  task_options_view,  # project/goal id+name lists for the task form
+    "/api/projects":      projects_view,  # portfolio gallery — projects + curation meta + task rollup
+    "/api/project":       project_view,   # one project as a case study: narrative + derived evidence
     "/api/journal":       journal_view,  # full entry set — client filters/groups locally
     "/api/goals":         goals_view,    # adaptive typed progress per goal
     "/api/goal":          goal_view,     # one goal + milestones/checkins/tasks/project/docs

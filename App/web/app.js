@@ -55,7 +55,7 @@ const NAV = [
   { id: "tasks",    label: "Tasks",    icon: "check",    ready: true },
   { id: "activity", label: "Activity", icon: "activity", ready: true },
   { id: "journal",  label: "Journal",  icon: "journal",  ready: true },
-  { id: "projects", label: "Projects", icon: "project", ready: false },
+  { id: "projects", label: "Projects", icon: "project", ready: true },
   { id: "goals",    label: "Goals",    icon: "goal",    ready: true },
   { id: "meetings", label: "Meetings", icon: "meeting", ready: false },
   { id: "contacts", label: "Contacts", icon: "contact", ready: false },
@@ -820,6 +820,295 @@ VIEWS.goals = {
     return h;
   },
 };
+
+/* ======================================================================
+   VIEW: Projects — a portfolio. A gallery of (mostly completed) work over
+   a case-study detail view. No progress bars: projects own an outcome + a
+   story, not a gauge (that's Goals). Curation + narrative come from
+   Projects/<folder>/case-study.md; evidence is pulled from the relations.
+   Grid ↔ case-study detail, mirroring the Goals view's shape, browse-only.
+   ====================================================================== */
+// Monogram for a generated cover: the first token, kept whole if it's a short
+// acronym ("AI"), else its initial ("B" for "Brain — …").
+function projMonogram(name) {
+  const first = (name || "?").trim().split(/[\s—–-]+/)[0] || "?";
+  return first.length <= 2 ? first.toUpperCase() : first[0].toUpperCase();
+}
+// A status *marker*, not a progress bar. Curated label wins; else derived.
+function projStatus(p) {
+  const lbl = (p.meta && p.meta.status_label || "").trim();
+  const shipped = /ship|launch|complete|done|deliver/i.test(lbl) ||
+    (!lbl && (p.status === "completed"));
+  if (lbl) return { label: lbl, kind: shipped ? "shipped" : "ongoing" };
+  const map = { active: "Ongoing", completed: "Shipped", on_hold: "On hold", cancelled: "Shelved" };
+  return { label: map[p.status] || "Ongoing", kind: p.status === "completed" ? "shipped" : "ongoing" };
+}
+// Generated cover — accent gradient + type kicker + big translucent monogram.
+function projCover(p, { badge } = {}) {
+  const m = p.meta || {};
+  return `<div class="pf-cover">
+    ${m.kicker ? `<span class="cover-kick">${esc(m.kicker)}</span>` : ""}
+    ${badge ? `<span class="cover-badge">${esc(badge)}</span>` : ""}
+    <span class="cover-mono" aria-hidden="true">${esc(projMonogram(p.name))}</span>
+  </div>`;
+}
+
+VIEWS.projects = {
+  mode: "grid", detailId: null, all: null, tag: "",
+  onNav() { this.mode = "grid"; this.detailId = null; this.tag = ""; },
+
+  async render(root) {
+    if (this.mode === "detail" && this.detailId != null) return this.paintDetail(root, this.detailId);
+    root.innerHTML = `<div class="skeleton" style="height:120px;border-radius:10px"></div>`;
+    let data;
+    try { data = await api("/api/projects"); }
+    catch (e) {
+      root.innerHTML = "";
+      root.appendChild(pageHead({ eyebrow: "Portfolio", title: "Projects" }));
+      root.appendChild(el("div", "card", emptyState("spark", "Couldn’t read the database", e.message)));
+      return;
+    }
+    this.all = data.projects;
+    root.innerHTML = "";
+    root.appendChild(pageHead({
+      eyebrow: "Portfolio", title: "Projects",
+      date: this.all.length ? `${this.all.length} ${this.all.length === 1 ? "project" : "projects"} · your work, worth showing` : "",
+    }));
+    if (!this.all.length) {
+      root.appendChild(el("div", "card", emptyState("project", "No projects yet",
+        "Bodies of work — the things you build and ship — will show here as a portfolio gallery, each opening as a case study.")));
+      return;
+    }
+    const bar = this.filterBar();
+    if (bar) root.appendChild(bar);
+    this.body = el("div");
+    root.appendChild(this.body);
+    this.paint();
+  },
+
+  filterBar() {
+    const tags = [...new Set(this.all.flatMap(p => p.meta.tags || []))];
+    if (!tags.length) return null;
+    const bar = el("div", "pf-filters");
+    const mk = (label, val) => {
+      const b = el("button", "pf-filt" + (this.tag === val ? " on" : ""), esc(label));
+      b.setAttribute("aria-pressed", this.tag === val);
+      b.onclick = () => { this.tag = val; this.paint(); this.syncFilters(bar); };
+      return b;
+    };
+    bar.appendChild(mk(`All · ${this.all.length}`, ""));
+    tags.forEach(t => bar.appendChild(mk(t, t)));
+    return bar;
+  },
+  syncFilters(bar) {
+    [...bar.children].forEach(b => {
+      const on = (b.textContent.startsWith("All") ? "" : b.textContent) === this.tag;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on);
+    });
+  },
+
+  paint() {
+    const list = this.tag ? this.all.filter(p => (p.meta.tags || []).includes(this.tag)) : this.all;
+    this.body.innerHTML = "";
+    if (!list.length) {
+      this.body.appendChild(el("div", "card", emptyState("project", "Nothing tagged that",
+        "No project carries this tag yet. Clear the filter to see everything.")));
+      return;
+    }
+    const featured = list.filter(p => p.meta.featured);
+    const rest = list.filter(p => !p.meta.featured);
+    featured.forEach(p => this.body.appendChild(this.featureCard(p)));
+    if (rest.length) {
+      const grid = el("div", "pf-gal");
+      rest.forEach(p => grid.appendChild(this.galCard(p)));
+      this.body.appendChild(grid);
+    }
+  },
+
+  featureCard(p) {
+    const m = p.meta, s = projStatus(p);
+    const card = el("button", `pf-feature p-${m.cover}`);
+    card.innerHTML =
+      projCover(p, { badge: "Featured" }) +
+      `<div class="pf-fbody">
+         <span class="pf-fkick">Case study</span>
+         <div class="pf-ftitle">${esc(m.title || p.name)}</div>
+         <p class="pf-fpitch">${esc(m.headline || p.description || "")}</p>
+         ${m.outcome ? `<div class="pf-outcome"><b>Outcome</b> — ${esc(m.outcome)}</div>` : ""}
+         <div class="pf-fmeta">
+           <span class="smk ${s.kind}">${esc(s.label)}</span>
+           ${m.role ? `<span class="pf-dot">·</span><span>${esc(m.role)}</span>` : ""}
+           ${m.year ? `<span class="pf-dot">·</span><span>${esc(m.year)}</span>` : ""}
+         </div>
+       </div>`;
+    card.onclick = () => this.openDetail(p.id);
+    return card;
+  },
+
+  galCard(p) {
+    const m = p.meta, s = projStatus(p);
+    const card = el("button", `pf-card p-${m.cover}`);
+    card.innerHTML =
+      projCover(p, { badge: s.kind === "shipped" ? "Shipped" : null }) +
+      `<div class="pf-body">
+         <div class="pf-title">${esc(m.title || p.name)}</div>
+         <p class="pf-pitch">${esc(m.headline || p.description || "")}</p>
+         ${(m.tags || []).length ? `<div class="pf-tags">${m.tags.slice(0, 3).map(t => `<span class="pf-tag">${esc(t)}</span>`).join("")}</div>` : ""}
+         <div class="pf-foot">
+           <span class="smk ${s.kind}">${esc(s.label)}</span>
+           ${m.year ? `<span class="pf-year">${esc(m.year)}</span>` : ""}
+         </div>
+       </div>`;
+    card.onclick = () => this.openDetail(p.id);
+    return card;
+  },
+
+  openDetail(id) { this.mode = "detail"; this.detailId = id; this.paintDetail($("#view"), id); },
+  back() { this.mode = "grid"; this.detailId = null; this.render($("#view")); },
+
+  async paintDetail(root, id) {
+    root.innerHTML = `<div class="skeleton" style="height:220px;border-radius:10px"></div>`;
+    let p;
+    try { p = (await api(`/api/project?id=${id}`)).project; }
+    catch (e) {
+      root.innerHTML = ""; root.appendChild(this.backHead("Project"));
+      root.appendChild(el("div", "card", emptyState("spark", "Couldn’t load this project", e.message)));
+      return;
+    }
+    if (!p) {
+      root.innerHTML = ""; root.appendChild(this.backHead("Project"));
+      root.appendChild(el("div", "card", emptyState("project", "Not found", "This project no longer exists.")));
+      return;
+    }
+    const m = p.meta, s = projStatus(p);
+    root.innerHTML = "";
+    root.appendChild(this.backHead(m.title || p.name, id));
+
+    const page = el("div", `pf-case p-${m.cover}`);
+
+    // Hero — cover band + title + tagline + meta strip.
+    const hero = el("div", "pf-hero");
+    hero.innerHTML =
+      `<div class="pf-cover pf-hero-cover">
+         ${m.kicker ? `<span class="cover-kick">${esc(m.kicker)}</span>` : ""}
+         <span class="cover-mono" aria-hidden="true">${esc(projMonogram(p.name))}</span>
+       </div>
+       <div class="pf-hero-head">
+         <div class="pf-hero-titlerow">
+           <h2 class="pf-hero-title">${esc(m.title || p.name)}</h2>
+           <span class="smk ${s.kind}">${esc(s.label)}</span>
+         </div>
+         ${m.headline ? `<p class="pf-hero-tag">${esc(m.headline)}</p>` : ""}
+         <div class="pf-metastrip">
+           ${pfMetaItem("Role", m.role)}
+           ${pfMetaItem("Timeframe", m.timeframe)}
+           ${pfMetaItem("Stack", m.stack)}
+           ${pfMetaItem("Year", m.year)}
+         </div>
+       </div>`;
+    page.appendChild(hero);
+
+    // Body — story left, evidence rail right.
+    const body = el("div", "pf-body2");
+    body.appendChild(this.caseMain(p, m));
+    body.appendChild(this.caseRail(p, m));
+    page.appendChild(body);
+    root.appendChild(page);
+    window.scrollTo(0, 0);
+  },
+
+  backHead(title, id) {
+    const h = el("div", "gd-head");
+    const back = el("button", "gd-back");
+    back.innerHTML = `${icon("chevronLeft", "ic")}<span>Projects</span>`;
+    back.onclick = () => this.back();
+    const wrap = el("div");
+    wrap.appendChild(back);
+    const row = el("div", "gd-head-row");
+    row.innerHTML = `<h1 class="gd-title">${esc(title)}</h1>` +
+      (id != null ? `<button class="btn" id="pf-refresh">${icon("refresh")}Refresh</button>` : "");
+    wrap.appendChild(row);
+    h.appendChild(wrap);
+    const rb = wrap.querySelector("#pf-refresh");
+    if (rb) rb.onclick = () => this.paintDetail($("#view"), id);
+    return h;
+  },
+
+  caseMain(p, m) {
+    const main = el("div", "pf-main");
+    let html = "";
+    // The authored case study leads with its own Overview; only fall back to the
+    // DB description when there's no write-up yet (so it's never shown twice).
+    if (p.case_study) html += `<div class="pf-sec"><div class="md pf-story">${mdToHtml(p.case_study)}</div></div>`;
+    else {
+      if (p.description) html += `<div class="pf-sec"><h4 class="pf-h4">Overview</h4><p class="pf-lede">${esc(p.description)}</p></div>`;
+      html += `<div class="pf-sec">${emptyState("doc", "No write-up yet",
+        "Add a case study at Projects/<folder>/case-study.md to tell this project's story — it renders here as prose.")}</div>`;
+    }
+    if ((p.links || []).length) {
+      html += `<div class="pf-sec"><h4 class="pf-h4">Artifacts</h4><div class="pf-arts">` +
+        p.links.map(l => `<div class="pf-art">${icon("doc", "ic")}<span class="pf-art-l">${esc(l.label)}</span>${l.path ? `<span class="pf-art-p">${esc(l.path)}</span>` : ""}</div>`).join("") +
+        `</div></div>`;
+    }
+    main.innerHTML = html;
+    return main;
+  },
+
+  caseRail(p, m) {
+    const rail = el("div", "pf-rail");
+
+    // At a glance
+    const glance = [];
+    if (p.tasks_total) glance.push(pfKv("Work", `${p.tasks_done} of ${p.tasks_total} tasks done`));
+    if (p.start_date) glance.push(pfKv("Started", longDate(p.start_date)));
+    if ((p.collaborators || []).length) glance.push(pfKv("Collaborators", String(p.collaborators.length)));
+    const goalKvs = (p.goals || []).map(g =>
+      `<div class="pf-kv"><span class="pf-k">Serves goal</span><button class="pf-goallink" data-gid="${g.id}">${esc(truncate(g.title, 30))} ${icon("arrow", "ic")}</button></div>`).join("");
+    if (glance.length || goalKvs) {
+      const c = el("div", "pf-railcard");
+      c.innerHTML = `<h4 class="pf-h4">At a glance</h4>${glance.join("")}${goalKvs}`;
+      c.querySelectorAll(".pf-goallink").forEach(b => b.onclick = () => {
+        current = "goals"; renderNav();
+        VIEWS.goals.openDetail(+b.dataset.gid);
+      });
+      rail.appendChild(c);
+    }
+
+    // Built with
+    if ((p.collaborators || []).length) {
+      const c = el("div", "pf-railcard");
+      c.innerHTML = `<h4 class="pf-h4">Built with</h4><div class="pf-people">` +
+        p.collaborators.map(person =>
+          `<div class="pf-person">${avatar(person.name)}<span class="pf-who">${esc(person.name)}</span>${person.role ? `<span class="pf-role">${esc(person.role)}</span>` : ""}</div>`).join("") +
+        `</div>`;
+      rail.appendChild(c);
+    }
+
+    // How it unfolded
+    if ((p.timeline || []).length) {
+      const c = el("div", "pf-railcard");
+      const items = p.timeline.map(e => {
+        const [obj, verb] = (e.action || ".").split(".");
+        const noun = (e.object_type || obj || "").replace(/_/g, " ");
+        const when = new Date(e.occurred_at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        return `<div class="pf-tl-item"><span class="pf-tl-node"></span>
+          <div class="pf-tl-body"><b>${esc(e.actor)}</b> ${esc(ACT_VERB[verb] || verb)} ${esc(noun)}${e.object_label ? ` — ${esc(truncate(e.object_label, 40))}` : ""}
+          <span class="pf-tl-ts">${esc(when)}</span></div></div>`;
+      }).join("");
+      c.innerHTML = `<h4 class="pf-h4">How it unfolded</h4><div class="pf-tl">${items}</div>`;
+      rail.appendChild(c);
+    }
+
+    return rail;
+  },
+};
+function pfMetaItem(k, v) {
+  return v ? `<div class="pf-m"><span class="pf-mk">${esc(k)}</span><span class="pf-mv">${esc(v)}</span></div>` : "";
+}
+function pfKv(k, v) {
+  return `<div class="pf-kv"><span class="pf-k">${esc(k)}</span><span class="pf-v">${esc(v)}</span></div>`;
+}
 
 /* ======================================================================
    VIEW: Journal — an always-on composer + a River (month-grouped timeline)
@@ -2852,7 +3141,13 @@ const palette = {
           </div>
           ${r.date ? `<span class="result-date">${esc(relDay(r.date))}</span>` : ""}
           <span class="kind">${esc(KIND_LABEL[r.type] || r.type)}</span>`,
-        run: () => { this.close(); peek.openRecord(r.type, r.id); },
+        // Projects open as a full case study (their own view); everything else
+        // is a quick read-only peek.
+        run: () => {
+          this.close();
+          if (r.type === "project") { current = "projects"; renderNav(); VIEWS.projects.openDetail(r.id); }
+          else peek.openRecord(r.type, r.id);
+        },
       })));
       if (!navMatches.length && !results.length) {
         this.list.innerHTML = `<div class="palette-empty">No matches for “${esc(q)}”</div>`;
@@ -2948,6 +3243,8 @@ else go("home");
     if (a === "tasks") go("tasks");
     else if (a === "activity") go("activity");
     else if (a === "goals") go("goals");
+    else if (a === "projects") go("projects");
+    else if (a === "project") { current = "projects"; renderNav(); VIEWS.projects.openDetail(+b); }
     else if (a === "journal") {
       go("journal");
       if (b === "calendar") setTimeout(() => {
