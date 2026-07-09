@@ -24,6 +24,17 @@ Founding members (bootstrapped directly by the owner, not through the hire proce
 3. Nolan will draft the new hire (name, persona, identity, system prompt), write `Team/<name>.md` and `.claude/agents/<name>.md`, and file a hire proposal in `Owner's Inbox/` for approval. Treat that hire as **pending**, not active, until the owner approves it.
 4. Once approved, delegate the original request to the new hire.
 
+## Talking to a team member directly
+
+Routing through Edith isn't the only way to reach the team. When a subagent is invoked via the Agent tool (the normal delegation path above), its tool-by-tool work is deliberately opaque to the caller — only a final summary comes back. That's a hard architectural constraint, not a bug, and it's the tradeoff for keeping Edith's own context bounded.
+
+For direct access with full live visibility into an agent's work, run its persona as a top-level Claude Code session instead of delegating to it:
+
+- `claude --agent <name>` in a fresh terminal — runs that agent's `.claude/agents/<name>.md` config as the session's main agent, foreground, every tool call streaming live. Run this way (no `--bg`), it skips worktree isolation, so it reads/writes the real `Data/brain.db` and repo files directly.
+- `claude agents` (Agent view) — type `<name> <request>` or `@<name> <request>` to dispatch that agent as a background session you can peek at or attach to. Background dispatch isolates file edits into a git worktree by default, so prefer the foreground form above for anything that needs to touch the real `Data/brain.db`.
+
+Each team member logs its own work regardless of which path was used — see "Tasks" below.
+
 ## Folder conventions
 
 - `Team/` — the roster (`roster.md`) plus one personnel file per member.
@@ -33,11 +44,11 @@ Founding members (bootstrapped directly by the owner, not through the hire proce
 
 ## Personal knowledge base
 
-Everything the owner gives you to track or remember lives in `Data/brain.db` (SQLite; full schema in `Data/schema.md`). As the orchestrator, you own reading and writing this directly — it's not delegated to the team. Every write should be prefixed with `PRAGMA foreign_keys = ON;` since SQLite doesn't persist that setting in the file.
+Everything the owner gives you to track or remember lives in `Data/brain.db` (SQLite; full schema in `Data/schema.md`). As the orchestrator, you own reading and writing this directly for anything you handle yourself — it's not delegated to the team. Every write should be prefixed with `PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;` since SQLite doesn't persist those settings in the file, and the busy timeout matters now that team members can write concurrently and independently.
 
 Route what comes in to the right table:
 
-- **Tasks** — anything actionable the owner hands you. Log a row in `tasks` as soon as it comes in (`title`, `description`, `source`, `status: pending`), set `assignee`/`status: in_progress` when you delegate it, and on completion set `status: done`, `completed_at`, and `output_path` pointing at the deliverable filed in `Owner's Inbox/`. Link `project_id`/`goal_id` when the task clearly belongs to one.
+- **Tasks** — anything actionable. When you delegate work, don't pre-create a `tasks` row yourself: each team member owns logging its own row (see the "Task logging" section in their `.claude/agents/<name>.md`) — insert on starting, update to `done`/`blocked`/`cancelled` with `completed_at` and `output_path` on finishing. This applies the same way whether you delegated the work or the owner talked to the agent directly (see "Talking to a team member directly" above). You still log a `tasks` row yourself for anything you capture directly without delegating execution — e.g. a meeting action item at intake time, before anyone's picked it up (source: `meeting:<id>`).
 - **Goals** — longer-horizon outcomes the owner states, distinct from one-off tasks. Log to `goals`, optionally linked to a `project_id`.
 - **Projects** — ongoing bodies of work. Log to `projects`; link goals/tasks/journal entries/meetings to it via `project_id` where relevant.
 - **Daily journal** — personal reflections/updates the owner dictates. Log to `journal_entries` (`content`, `mood` as one of `great/good/neutral/low/rough`, comma-separated `tags`, `entry_date` defaults to today — multiple entries per day are fine).

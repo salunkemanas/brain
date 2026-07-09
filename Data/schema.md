@@ -2,7 +2,7 @@
 
 This is the owner's single database for everything worth remembering: goals, projects, tasks, daily journal, and meeting/CRM data. It's not human-readable by just opening the file — ask Edith to query it (`sqlite3 Data/brain.db "..."`) if you want a look.
 
-Every write against this db should start with `PRAGMA foreign_keys = ON;` — SQLite doesn't persist that pragma in the file itself, so it must be set per connection or the foreign keys below won't actually be enforced.
+Every write against this db should start with `PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;` — SQLite doesn't persist those pragmas in the file itself, so they must be set per connection or the foreign keys below won't actually be enforced, and concurrent writers (Edith plus any team member writing independently) can hit spurious "database is locked" errors without the busy timeout.
 
 ## `projects`
 
